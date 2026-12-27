@@ -1,7 +1,8 @@
 use crate::db::cloudflared_repo::CloudflaredRepository;
+use crate::db::frp_panel_repo::FrpPanelRepository;
 use crate::db::proxy_repo::ProxyRepository;
 use crate::db::server_repo::ServerRepository;
-use crate::models::{CloudflaredSettings, Tunnel, TunnelSummary};
+use crate::models::{CloudflaredSettings, FrpPanelSettings, Tunnel, TunnelSummary};
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -13,6 +14,7 @@ pub const DEFAULT_TUNNEL_ID: &str = "1";
 
 pub const PROVIDER_FRPC: &str = "frpc";
 pub const PROVIDER_CLOUDFLARED: &str = "cloudflared";
+pub const PROVIDER_FRP_PANEL: &str = "frp-panel";
 
 const DEFAULT_WEB_SERVER_PORT: i64 = 57400;
 pub const MAX_TUNNEL_NAME_LEN: usize = 64;
@@ -28,7 +30,9 @@ impl TunnelRepository {
     }
 
     pub fn is_supported_provider(provider: &str) -> bool {
-        provider == PROVIDER_FRPC || provider == PROVIDER_CLOUDFLARED
+        provider == PROVIDER_FRPC
+            || provider == PROVIDER_CLOUDFLARED
+            || provider == PROVIDER_FRP_PANEL
     }
 
     fn map_row(row: &Row) -> Result<Tunnel> {
@@ -73,6 +77,31 @@ impl TunnelRepository {
                     server_port: 0,
                     proxy_total: 0,
                     proxy_enabled: 0,
+                    client_id: String::new(),
+                    rpc_url: String::new(),
+                    tunnel,
+                });
+                continue;
+            }
+            if tunnel.provider == PROVIDER_FRP_PANEL {
+                let settings = FrpPanelRepository::get(conn, &tunnel.id)?;
+                summaries.push(TunnelSummary {
+                    configured: settings.as_ref().map_or(false, |s| {
+                        !s.client_id.trim().is_empty()
+                            && !s.client_secret.trim().is_empty()
+                            && !s.rpc_url.trim().is_empty()
+                            && !s.api_url.trim().is_empty()
+                    }),
+                    server_addr: String::new(),
+                    server_port: 0,
+                    proxy_total: 0,
+                    proxy_enabled: 0,
+                    client_id: settings
+                        .as_ref()
+                        .map_or(String::new(), |s| s.client_id.clone()),
+                    rpc_url: settings
+                        .as_ref()
+                        .map_or(String::new(), |s| s.rpc_url.clone()),
                     tunnel,
                 });
                 continue;
@@ -85,6 +114,8 @@ impl TunnelRepository {
                 server_port: server.server_port,
                 proxy_total: proxies.len(),
                 proxy_enabled: proxies.iter().filter(|p| p.status == 1).count(),
+                client_id: String::new(),
+                rpc_url: String::new(),
                 tunnel,
             });
         }
@@ -135,6 +166,8 @@ impl TunnelRepository {
             ServerRepository::save_frpc_settings(tx, &server)?;
         } else if provider == PROVIDER_CLOUDFLARED {
             CloudflaredRepository::save(tx, &CloudflaredSettings::new(&id))?;
+        } else if provider == PROVIDER_FRP_PANEL {
+            FrpPanelRepository::save(tx, &FrpPanelSettings::new(&id))?;
         }
 
         Self::find(tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)

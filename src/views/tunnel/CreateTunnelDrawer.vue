@@ -41,6 +41,12 @@ const providerOptions = [
     logo: cloudflareLogo,
     label: "tunnel.provider.cloudflared",
     description: "tunnel.provider.cloudflaredDescription"
+  },
+  {
+    value: "frp-panel" as const,
+    logo: frpLogo,
+    label: "tunnel.provider.frp-panel",
+    description: "tunnel.provider.frpPanelDescription"
   }
 ];
 

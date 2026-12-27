@@ -16,6 +16,11 @@ pub const EMBEDDED_CHECKSUMS_JSON: &str = include_str!("../../json/frp_all_sha25
 
 pub const PROVIDER_FRPC: &str = crate::db::tunnel_repo::PROVIDER_FRPC;
 pub const PROVIDER_CLOUDFLARED: &str = crate::db::tunnel_repo::PROVIDER_CLOUDFLARED;
+pub const PROVIDER_FRP_PANEL: &str = crate::db::tunnel_repo::PROVIDER_FRP_PANEL;
+
+/// frpp is pinned to the panel release that the NAS jump host runs; later
+/// releases (v2.x) changed the gRPC schema and are incompatible.
+const FRPP_RELEASE_VERSION: &str = "v0.1.37";
 
 /// Only the most recent cloudflared releases are offered; Cloudflare supports
 /// connector versions for about a year.
@@ -26,6 +31,7 @@ pub struct VersionManager {
     versions_storage_dir: PathBuf,
     releases_cache: Arc<RwLock<Option<Vec<GithubRelease>>>>,
     cloudflared_releases_cache: Arc<RwLock<Option<Vec<GithubRelease>>>>,
+    frpp_releases_cache: Arc<RwLock<Option<Vec<GithubRelease>>>>,
 }
 
 impl VersionManager {
@@ -36,6 +42,7 @@ impl VersionManager {
             versions_storage_dir,
             releases_cache: Arc::new(RwLock::new(None)),
             cloudflared_releases_cache: Arc::new(RwLock::new(None)),
+            frpp_releases_cache: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -105,9 +112,25 @@ impl VersionManager {
         bin.is_file().then_some(bin)
     }
 
+    pub fn get_frpp_executable_name() -> &'static str {
+        #[cfg(target_os = "windows")]
+        return "frpp.exe";
+        #[cfg(not(target_os = "windows"))]
+        return "frpp";
+    }
+
+    pub fn resolve_frpp_binary<P: AsRef<Path>>(version_dir: P) -> Option<PathBuf> {
+        let bin = version_dir
+            .as_ref()
+            .join(Self::get_frpp_executable_name());
+        bin.is_file().then_some(bin)
+    }
+
     fn resolve_binary(provider: &str, version_dir: &str) -> Option<PathBuf> {
         if provider == PROVIDER_CLOUDFLARED {
             Self::resolve_cloudflared_binary(version_dir)
+        } else if provider == PROVIDER_FRP_PANEL {
+            Self::resolve_frpp_binary(version_dir)
         } else {
             Self::resolve_frpc_binary(version_dir)
         }
@@ -124,6 +147,20 @@ impl VersionManager {
             _ => return None,
         };
         Some(format!("cloudflared-{}-{}{}", os, arch, suffix))
+    }
+
+    /// frp-panel ships one full binary per platform (`frp-panel-<os>-<arch>`),
+    /// plus a Windows `.exe` suffix. The full binary carries the `client`
+    /// subcommand the frp-panel tunnels need, not just the client-only build.
+    pub fn get_frpp_asset_name() -> Option<String> {
+        let (os, arch) = Self::get_arch_patterns();
+        if !matches!(os, "windows" | "linux" | "darwin")
+            || !matches!(arch, "amd64" | "arm64" | "arm")
+        {
+            return None;
+        }
+        let suffix = if os == "windows" { ".exe" } else { "" };
+        Some(format!("frp-panel-{}-{}{}", os, arch, suffix))
     }
 
     /// Lists releases of `repo` through the Jwinks mirror, then GitHub.
@@ -202,6 +239,29 @@ impl VersionManager {
         releases
     }
 
+    /// Only the pinned frpp release is offered, so the catalog always has at
+    /// most one entry matching `FRPP_RELEASE_VERSION`.
+    pub async fn fetch_frpp_releases(&self) -> Vec<GithubRelease> {
+        {
+            let cache = self.frpp_releases_cache.read().await;
+            if let Some(ref releases) = *cache {
+                return releases.clone();
+            }
+        }
+        let releases = Self::fetch_online_releases("VaalaCat/frp-panel", 100)
+            .await
+            .unwrap_or_default();
+        let releases: Vec<GithubRelease> = releases
+            .into_iter()
+            .filter(|r| r.tag_name.as_deref() == Some(FRPP_RELEASE_VERSION))
+            .collect();
+        if !releases.is_empty() {
+            let mut cache = self.frpp_releases_cache.write().await;
+            *cache = Some(releases.clone());
+        }
+        releases
+    }
+
     pub async fn get_catalog_versions(
         &self,
         db: &crate::db::DbManager,
@@ -211,6 +271,10 @@ impl VersionManager {
             let releases = self.fetch_cloudflared_releases().await;
             let conn = db.conn();
             self.cloudflared_catalog_from_releases(&conn, &releases)
+        } else if provider == PROVIDER_FRP_PANEL {
+            let releases = self.fetch_frpp_releases().await;
+            let conn = db.conn();
+            self.frpp_catalog_from_releases(&conn, &releases)
         } else {
             self.get_all_catalog_versions(db).await
         }
@@ -246,6 +310,38 @@ impl VersionManager {
                 ))
             })
             .take(CLOUDFLARED_RELEASES_LIMIT)
+            .collect()
+    }
+
+    fn frpp_catalog_from_releases(
+        &self,
+        conn: &Connection,
+        releases: &[GithubRelease],
+    ) -> Vec<FrpcVersion> {
+        let Some(asset_name) = Self::get_frpp_asset_name() else {
+            return Vec::new();
+        };
+        let downloaded =
+            VersionRepository::get_downloaded_versions_by_provider(conn, PROVIDER_FRP_PANEL)
+                .unwrap_or_default();
+        let downloaded_map: HashMap<i64, FrpcVersion> = downloaded
+            .into_iter()
+            .map(|v| (v.github_release_id, v))
+            .collect();
+
+        releases
+            .iter()
+            .filter(|r| !r.draft && !r.prerelease)
+            .filter_map(|release| {
+                let asset = release.assets.iter().find(|a| a.name == asset_name)?;
+                Some(self.catalog_entry(
+                    conn,
+                    PROVIDER_FRP_PANEL,
+                    release,
+                    asset,
+                    downloaded_map.get(&release.id),
+                ))
+            })
             .collect()
     }
 
@@ -406,6 +502,10 @@ impl VersionManager {
             self.versions_storage_dir
                 .join(PROVIDER_CLOUDFLARED)
                 .join(&version_dir_name)
+        } else if provider == PROVIDER_FRP_PANEL {
+            self.versions_storage_dir
+                .join(PROVIDER_FRP_PANEL)
+                .join(&version_dir_name)
         } else {
             self.versions_storage_dir.join(&version_dir_name)
         };
@@ -416,6 +516,8 @@ impl VersionManager {
 
         if provider == PROVIDER_CLOUDFLARED {
             Self::install_cloudflared(&buffer, &version_info.asset_name, &dest_dir)?;
+        } else if provider == PROVIDER_FRP_PANEL {
+            Self::install_frpp(&buffer, &dest_dir)?;
         } else {
             Self::extract_archive(&buffer, &version_info.asset_name, &dest_dir)?;
         }
@@ -524,6 +626,15 @@ impl VersionManager {
         } else {
             fs::write(&out_path, data)?;
         }
+        Self::mark_executable(&out_path);
+        Ok(())
+    }
+
+    /// Writes the frpp full binary into `dest_dir`; the asset is a bare
+    /// executable on every platform, so the bytes are written verbatim.
+    fn install_frpp(data: &[u8], dest_dir: &Path) -> anyhow::Result<()> {
+        let out_path = dest_dir.join(Self::get_frpp_executable_name());
+        fs::write(&out_path, data)?;
         Self::mark_executable(&out_path);
         Ok(())
     }

@@ -4,6 +4,7 @@
 //! process supervision, status events and the tray stay unchanged.
 
 pub mod cloudflared;
+pub mod frp_panel;
 pub mod frpc;
 
 use crate::db::DbManager;
@@ -33,6 +34,7 @@ pub fn provider_for(provider: &str) -> Option<&'static dyn TunnelProvider> {
     match provider {
         crate::db::tunnel_repo::PROVIDER_FRPC => Some(&frpc::FrpcProvider),
         crate::db::tunnel_repo::PROVIDER_CLOUDFLARED => Some(&cloudflared::CloudflaredProvider),
+        crate::db::tunnel_repo::PROVIDER_FRP_PANEL => Some(&frp_panel::FrpPanelProvider),
         _ => None,
     }
 }

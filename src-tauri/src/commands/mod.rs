@@ -1,10 +1,12 @@
 use crate::config_gen::ConfigGenerator;
 use crate::db::app_config_repo::AppConfigRepository;
 use crate::db::cloudflared_repo::CloudflaredRepository;
+use crate::db::frp_panel_repo::FrpPanelRepository;
 use crate::db::proxy_repo::ProxyRepository;
 use crate::db::server_repo::ServerRepository;
 use crate::db::tunnel_repo::{
     TunnelRepository, DEFAULT_TUNNEL_ID, MAX_TUNNEL_NAME_LEN, PROVIDER_CLOUDFLARED, PROVIDER_FRPC,
+    PROVIDER_FRP_PANEL,
 };
 use crate::db::version_repo::VersionRepository;
 use crate::db::DbManager;
@@ -12,8 +14,8 @@ use crate::diagnostics::{run_export, DiagnosticsPaths, ExportRequest};
 use crate::discovery::DiscoveryManager;
 use crate::downloader::VersionManager;
 use crate::models::{
-    ApiResponse, AppLockStatus, CloudflaredSettings, FrpcProxy, FrpcSystemConfiguration,
-    OpenSourceFrpcDesktopServer, TunnelStatus,
+    ApiResponse, AppLockStatus, CloudflaredSettings, FrpPanelSettings, FrpcProxy,
+    FrpcSystemConfiguration, OpenSourceFrpcDesktopServer, TunnelStatus,
 };
 use crate::process::RuntimeManager;
 use crate::providers::{provider_for, TunnelContext};
@@ -651,6 +653,78 @@ async fn handle_ipc_send(
                     ApiResponse::fail("B1009", "Invalid link content")
                 }
                 Err(e) => ApiResponse::fail("B1000", e.to_string()),
+            }
+        }
+        // --- FRP-PANEL ---
+        "frpPanel/getConfig" => {
+            let tunnel_id = tunnel_id_or_return!(args);
+            let conn = state.db.conn();
+            match FrpPanelRepository::get(&conn, &tunnel_id) {
+                Ok(Some(settings)) => {
+                    ApiResponse::success(serde_json::to_value(settings).unwrap_or(Value::Null))
+                }
+                Ok(None) => ApiResponse::fail("B1008", "Tunnel not found"),
+                Err(e) => ApiResponse::internal_error(e.to_string()),
+            }
+        }
+        "frpPanel/saveConfig" => {
+            let name = match arg_tunnel_name(&args) {
+                Ok(name) => name,
+                Err(resp) => return resp,
+            };
+            let auto_start = args
+                .as_ref()
+                .and_then(|v| v.get("autoStart"))
+                .and_then(|v| v.as_bool());
+            let Some(val) = args else {
+                return ApiResponse::internal_error("Missing arguments for frpPanel/saveConfig");
+            };
+            let mut settings = match serde_json::from_value::<FrpPanelSettings>(val) {
+                Ok(s) => s,
+                Err(e) => {
+                    return ApiResponse::internal_error(format!(
+                        "Invalid frp-panel payload: {}",
+                        e
+                    ))
+                }
+            };
+            if !TunnelRepository::is_valid_id(&settings.tunnel_id) {
+                return ApiResponse::fail("B1008", "Tunnel not found");
+            }
+            settings.client_id = settings.client_id.trim().to_string();
+            settings.client_secret = settings.client_secret.trim().to_string();
+            settings.rpc_url = settings.rpc_url.trim().to_string();
+            settings.api_url = settings.api_url.trim().to_string();
+            settings.custom_frpp_path = settings.custom_frpp_path.trim().to_string();
+            if let Err(field) = FrpPanelRepository::validate(&settings) {
+                return ApiResponse::fail("B1000", format!("Invalid {}", field));
+            }
+            let mut conn = state.db.conn();
+            let result = (|| -> Result<(), rusqlite::Error> {
+                let tx = conn.transaction()?;
+                match TunnelRepository::find(&tx, &settings.tunnel_id)? {
+                    Some(t) if t.provider == PROVIDER_FRP_PANEL => {}
+                    _ => return Err(rusqlite::Error::QueryReturnedNoRows),
+                }
+                FrpPanelRepository::save(&tx, &settings)?;
+                if name.is_some() || auto_start.is_some() {
+                    TunnelRepository::update(
+                        &tx,
+                        &settings.tunnel_id,
+                        name.as_deref(),
+                        auto_start,
+                    )?;
+                }
+                tx.commit()
+            })();
+            match result {
+                Ok(()) => {
+                    ApiResponse::success(serde_json::json!({ "tunnelId": settings.tunnel_id }))
+                }
+                Err(rusqlite::Error::QueryReturnedNoRows) => {
+                    ApiResponse::fail("B1008", "Tunnel not found")
+                }
+                Err(e) => ApiResponse::internal_error(e.to_string()),
             }
         }
         "system/getSystemConfig" => {

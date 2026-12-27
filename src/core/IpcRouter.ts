@@ -215,6 +215,16 @@ export const ipcRouters: IpcRouters = {
       controller: "discoveryController.stop"
     }
   },
+  FRP_PANEL: {
+    getConfig: {
+      path: "frpPanel/getConfig",
+      controller: "frpPanelController.getConfig"
+    },
+    saveConfig: {
+      path: "frpPanel/saveConfig",
+      controller: "frpPanelController.saveConfig"
+    }
+  },
   DIAGNOSTICS: {
     exportReport: {
       path: "diagnostics/export",

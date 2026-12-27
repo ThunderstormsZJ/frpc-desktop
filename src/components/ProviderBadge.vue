@@ -15,7 +15,7 @@ const props = withDefaults(
 const { t } = useI18n();
 
 const logo = computed(() =>
-  props.provider === "frpc" ? frpLogo : cloudflareLogo
+  props.provider === "cloudflared" ? cloudflareLogo : frpLogo
 );
 </script>
 
@@ -54,6 +54,10 @@ const logo = computed(() =>
 
   &.is-cloudflared .provider-badge__logo {
     background: rgba(244, 129, 31, 0.16);
+  }
+
+  &.is-frp-panel .provider-badge__logo {
+    background: rgba(86, 108, 225, 0.16);
   }
 
   &.is-small {

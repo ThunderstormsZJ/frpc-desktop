@@ -1,6 +1,7 @@
 pub mod app_config_repo;
 pub mod cloudflared_repo;
 pub mod config_import;
+pub mod frp_panel_repo;
 pub mod nedb_import;
 pub mod proxy_repo;
 pub mod server_repo;
@@ -22,6 +23,7 @@ pub const MIGRATION_003: &str = include_str!("../../migrations/003_custom_frpc_p
 pub const MIGRATION_004: &str = include_str!("../../migrations/004_multi_tunnel.sql");
 pub const MIGRATION_005: &str = include_str!("../../migrations/005_cloudflared_tunnel.sql");
 pub const MIGRATION_006: &str = include_str!("../../migrations/006_transport_defaults.sql");
+pub const MIGRATION_007: &str = include_str!("../../migrations/007_frp_panel_tunnel.sql");
 
 /// Decode a JSON column without discarding the whole object when one field
 /// has an unexpected shape (e.g. `null` or a value written by Electron 1.x).
@@ -151,6 +153,15 @@ impl DbManager {
             conn.execute(
                 "INSERT INTO t_frpcd_schema_migrations (version, name, applied_at) VALUES (6, '006_transport_defaults', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 [],
+            )?;
+        }
+
+        if !applied_versions.contains(&7) {
+            Self::run_table_rebuild_migration(
+                &mut conn,
+                7,
+                "007_frp_panel_tunnel",
+                MIGRATION_007,
             )?;
         }
 
@@ -353,7 +364,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(applied, 6);
+        assert_eq!(applied, 7);
 
         // Migration 004 turned the single server into the default tunnel and
         // kept the proxy attached to it.

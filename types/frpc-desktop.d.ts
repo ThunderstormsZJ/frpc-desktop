@@ -17,7 +17,7 @@ interface AppUpdateProgress {
   contentLength?: number | null;
 }
 
-type TunnelProvider = "frpc" | "cloudflared";
+type TunnelProvider = "frpc" | "cloudflared" | "frp-panel";
 
 /** 隧道实例（t_frpcd_tunnels）；默认实例 id 为 "1"，始终是 frpc */
 interface Tunnel {
@@ -32,13 +32,17 @@ interface Tunnel {
 
 /** tunnel/list：实例列表项（不含任何密钥） */
 interface TunnelSummary extends Tunnel {
-  /** 必填配置是否已填写（frpc 服务端地址 / cloudflared 令牌） */
+  /** 必填配置是否已填写（frpc 服务端地址 / cloudflared 令牌 / frp-panel 凭证） */
   configured: boolean;
-  /** 仅 frpc；cloudflared 实例为空 */
+  /** 仅 frpc；cloudflared 与 frp-panel 实例为空 */
   serverAddr: string;
   serverPort: number;
   proxyTotal: number;
   proxyEnabled: number;
+  /** 仅 frp-panel；面板客户端 ID（密钥不下发） */
+  clientId: string;
+  /** 仅 frp-panel；面板 RPC 地址 */
+  rpcUrl: string;
 }
 
 /** tunnel:status 事件与 launch/getStatus(es) 返回的运行状态 */
@@ -59,6 +63,17 @@ interface CloudflaredSettings {
   protocol: "auto" | "quic" | "http2";
   edgeIpVersion: "auto" | "4" | "6";
   logLevel: "debug" | "info" | "warn" | "error";
+}
+
+/** frp-panel 专用客户端实例配置（t_frpcd_frpp_tunnels） */
+interface FrpPanelSettings {
+  tunnelId: string;
+  frppVersion: number | null;
+  customFrppPath: string;
+  clientId: string;
+  clientSecret: string;
+  rpcUrl: string;
+  apiUrl: string;
 }
 
 interface BaseEntity {

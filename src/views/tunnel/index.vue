@@ -12,6 +12,7 @@ import { useI18n } from "vue-i18n";
 import { ipcRouters } from "@/core/IpcRouter";
 import CloudflaredConfigDrawer from "@/views/config/CloudflaredConfigDrawer.vue";
 import ConfigDrawer from "@/views/config/ConfigDrawer.vue";
+import FrpPanelConfigDrawer from "@/views/config/FrpPanelConfigDrawer.vue";
 import CreateTunnelDrawer from "./CreateTunnelDrawer.vue";
 import TunnelLogDrawer from "./TunnelLogDrawer.vue";
 import { useBulkLaunch, useTunnelStatus } from "./useTunnelStatus";
@@ -43,6 +44,10 @@ const cloudflaredDrawer = reactive({
   visible: false,
   tunnel: null as ConfigTarget | null
 });
+const frpPanelDrawer = reactive({
+  visible: false,
+  tunnel: null as ConfigTarget | null
+});
 
 const handleToggle = (tunnel: TunnelSummary) => {
   if (pending[tunnel.id]) return;
@@ -61,7 +66,11 @@ const goToProxy = (tunnelId: string) => {
 
 const openConfig = (tunnel: ConfigTarget) => {
   const drawer =
-    tunnel.provider === "cloudflared" ? cloudflaredDrawer : configDrawer;
+    tunnel.provider === "cloudflared"
+      ? cloudflaredDrawer
+      : tunnel.provider === "frp-panel"
+        ? frpPanelDrawer
+        : configDrawer;
   drawer.tunnel = tunnel;
   drawer.visible = true;
 };
@@ -335,6 +344,16 @@ onUnmounted(() => {
             <dt>{{ t("tunnel.meta.routes") }}</dt>
             <dd>{{ t("tunnel.meta.routesInDashboard") }}</dd>
           </dl>
+          <dl v-else-if="tunnel.provider === 'frp-panel'" class="tunnel-meta">
+            <dt>{{ t("tunnel.meta.client") }}</dt>
+            <dd :class="{ 'text-text_color_secondary': !tunnel.configured }">
+              {{ tunnel.clientId || t("home.dashboard.notConfigured") }}
+            </dd>
+            <dt>{{ t("tunnel.meta.rpcUrl") }}</dt>
+            <dd class="is-mono" :title="tunnel.rpcUrl">
+              {{ tunnel.rpcUrl || t("home.dashboard.notConfigured") }}
+            </dd>
+          </dl>
           <dl v-else class="tunnel-meta">
             <dt>{{ t("home.dashboard.server") }}</dt>
             <dd
@@ -466,7 +485,9 @@ onUnmounted(() => {
             t(
               deleteDialog.tunnel.provider === "frpc"
                 ? "tunnel.delete.frpcDescription"
-                : "tunnel.delete.cloudflaredDescription"
+                : deleteDialog.tunnel.provider === "cloudflared"
+                  ? "tunnel.delete.cloudflaredDescription"
+                  : "tunnel.delete.frpPanelDescription"
             )
           }}
         </p>
@@ -500,6 +521,10 @@ onUnmounted(() => {
     <CloudflaredConfigDrawer
       v-model="cloudflaredDrawer.visible"
       :tunnel="cloudflaredDrawer.tunnel"
+    />
+    <FrpPanelConfigDrawer
+      v-model="frpPanelDrawer.visible"
+      :tunnel="frpPanelDrawer.tunnel"
     />
     <CreateTunnelDrawer
       v-model="createDialog.visible"

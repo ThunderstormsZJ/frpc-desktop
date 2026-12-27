@@ -446,12 +446,16 @@ export default {
     provider: {
       frpc: "frpc",
       cloudflared: "Cloudflare Tunnel",
+      "frp-panel": "frp-panel",
       frpcDescription: "连接到你自己的 frps 服务端",
-      cloudflaredDescription: "通过 Cloudflare 网络暴露服务"
+      cloudflaredDescription: "通过 Cloudflare 网络暴露服务",
+      frpPanelDescription: "通过 frp-panel 专用客户端接入面板"
     },
     meta: {
       connector: "连接器",
       routes: "路由",
+      client: "客户端 ID",
+      rpcUrl: "RPC 地址",
       tokenConfigured: "已配置令牌",
       tokenMissing: "尚未配置隧道令牌",
       routesInDashboard: "在 Cloudflare 控制台中管理"
@@ -505,6 +509,46 @@ export default {
         label: "日志级别"
       }
     },
+    frpPanel: {
+      tab: {
+        instance: "实例",
+        client: "面板连接",
+        binary: "客户端程序"
+      },
+      intro:
+        "使用 frp-panel 面板的专用客户端 frpp 连接面板主控端。请填写面板为该客户端分配的 clientId 与 clientSecret，以及面板的 RPC 与 API 地址。",
+      clientId: {
+        label: "客户端 ID",
+        placeholder: "面板中该客户端的 clientId"
+      },
+      clientSecret: {
+        label: "客户端密钥",
+        placeholder: "面板中该客户端的 clientSecret"
+      },
+      rpcUrl: {
+        label: "RPC 地址",
+        placeholder: "grpc://主机:端口（例如 grpc://panel.example.com:9001）"
+      },
+      apiUrl: {
+        label: "API 地址",
+        placeholder: "http(s)://主机:端口（例如 https://panel.example.com:9000）"
+      },
+      source: {
+        label: "来源",
+        downloaded: "已下载版本",
+        custom: "本地文件"
+      },
+      version: {
+        label: "版本",
+        placeholder: "请选择已下载的 frpp 版本",
+        empty: "暂无已下载的 frpp 版本",
+        autoHint: "frpp 版本固定为面板对应版本（v0.1.37）"
+      },
+      customPath: {
+        label: "文件路径",
+        placeholder: "frpp 可执行文件路径"
+      }
+    },
     create: {
       title: "新建实例",
       name: "实例名称",
@@ -553,6 +597,8 @@ export default {
         "删除后，该实例的配置及其下的所有代理配置将一并移除。若实例正在运行，会先停止连接。",
       cloudflaredDescription:
         "删除后，该实例的本地配置将被移除。若实例正在运行，会先停止连接。Cloudflare 控制台中的隧道及路由不受影响。",
+      frpPanelDescription:
+        "删除后，该实例的面板凭证与本地配置将被移除。若实例正在运行，会先停止连接。frp-panel 面板中的客户端不受影响。",
       irreversible: "此操作无法撤销，请确认后再删除。",
       confirm: "删除",
       cancel: "取消"

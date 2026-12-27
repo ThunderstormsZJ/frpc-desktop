@@ -492,12 +492,17 @@ export default {
     provider: {
       frpc: "frpc",
       cloudflared: "Cloudflare Tunnel",
+      "frp-panel": "frp-panel",
       frpcDescription: "Connect to your own frps server",
-      cloudflaredDescription: "Expose services through Cloudflare's network"
+      cloudflaredDescription: "Expose services through Cloudflare's network",
+      frpPanelDescription:
+        "Connect to a panel via the dedicated frp-panel client"
     },
     meta: {
       connector: "Connector",
       routes: "Routes",
+      client: "Client ID",
+      rpcUrl: "RPC address",
       tokenConfigured: "Token configured",
       tokenMissing: "No tunnel token yet",
       routesInDashboard: "Managed in Cloudflare dashboard"
@@ -554,6 +559,46 @@ export default {
         label: "Log level"
       }
     },
+    frpPanel: {
+      tab: {
+        instance: "Instance",
+        client: "Panel connection",
+        binary: "Client binary"
+      },
+      intro:
+        "Use the dedicated frp-panel client (frpp) to connect to a panel master. Fill in the clientId and clientSecret assigned by the panel, plus the panel's RPC and API addresses.",
+      clientId: {
+        label: "Client ID",
+        placeholder: "The clientId for this client in the panel"
+      },
+      clientSecret: {
+        label: "Client secret",
+        placeholder: "The clientSecret for this client in the panel"
+      },
+      rpcUrl: {
+        label: "RPC address",
+        placeholder: "grpc://host:port (e.g. grpc://panel.example.com:9001)"
+      },
+      apiUrl: {
+        label: "API address",
+        placeholder: "http(s)://host:port (e.g. https://panel.example.com:9000)"
+      },
+      source: {
+        label: "Source",
+        downloaded: "Downloaded",
+        custom: "Local file"
+      },
+      version: {
+        label: "Version",
+        placeholder: "Select a downloaded frpp version",
+        empty: "No downloaded frpp versions",
+        autoHint: "frpp version is pinned to the panel's version (v0.1.37)"
+      },
+      customPath: {
+        label: "File path",
+        placeholder: "Path to the frpp executable"
+      }
+    },
     create: {
       title: "New Instance",
       name: "Instance name",
@@ -604,6 +649,8 @@ export default {
         "This instance's configuration and all of its proxies will be removed. If running, it will be stopped first.",
       cloudflaredDescription:
         "This instance's local configuration will be removed. If running, it will be stopped first. Tunnels and routes in the Cloudflare dashboard are not affected.",
+      frpPanelDescription:
+        "This instance's panel credentials and local configuration will be removed. If running, it will be stopped first. The client in the frp-panel panel is not affected.",
       irreversible:
         "This action cannot be undone. Please confirm before deleting.",
       confirm: "Delete",

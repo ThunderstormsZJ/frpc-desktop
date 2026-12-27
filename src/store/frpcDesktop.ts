@@ -32,6 +32,8 @@ export const useFrpcDesktopStore = defineStore("frpcDesktop", {
       state.versions.filter(v => (v.provider ?? "frpc") === "frpc"),
     downloadedCloudflaredVersions: state =>
       state.versions.filter(v => v.provider === "cloudflared"),
+    downloadedFrpPanelVersions: state =>
+      state.versions.filter(v => v.provider === "frp-panel"),
     frpcDesktopLastRelease: state => state.lastRelease,
     frpcDesktopLanguage: state => state.language,
     /** 应用内更新清单优先；回退到 GitHub Release 检查的结果 */

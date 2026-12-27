@@ -264,12 +264,16 @@ export default {
     provider: {
       frpc: "frpc",
       cloudflared: "Cloudflare Tunnel",
+      "frp-panel": "frp-panel",
       frpcDescription: "連線至你自己的 frps 伺服器",
-      cloudflaredDescription: "透過 Cloudflare 網路公開服務"
+      cloudflaredDescription: "透過 Cloudflare 網路公開服務",
+      frpPanelDescription: "透過 frp-panel 專用用戶端接入面板"
     },
     meta: {
       connector: "連接器",
       routes: "路由",
+      client: "用戶端 ID",
+      rpcUrl: "RPC 位址",
       tokenConfigured: "已設定權杖",
       tokenMissing: "尚未設定通道權杖",
       routesInDashboard: "於 Cloudflare 儀表板中管理"
@@ -324,6 +328,46 @@ export default {
         label: "記錄等級"
       }
     },
+    frpPanel: {
+      tab: {
+        instance: "實例",
+        client: "面板連線",
+        binary: "用戶端程式"
+      },
+      intro:
+        "使用 frp-panel 面板的專用用戶端 frpp 連接面板主控端。請填寫面板為該用戶端指派的 clientId 與 clientSecret，以及面板的 RPC 與 API 位址。",
+      clientId: {
+        label: "用戶端 ID",
+        placeholder: "面板中該用戶端的 clientId"
+      },
+      clientSecret: {
+        label: "用戶端密鑰",
+        placeholder: "面板中該用戶端的 clientSecret"
+      },
+      rpcUrl: {
+        label: "RPC 位址",
+        placeholder: "grpc://主機:連接埠（例如 grpc://panel.example.com:9001）"
+      },
+      apiUrl: {
+        label: "API 位址",
+        placeholder: "http(s)://主機:連接埠（例如 https://panel.example.com:9000）"
+      },
+      source: {
+        label: "來源",
+        downloaded: "已下載版本",
+        custom: "本機檔案"
+      },
+      version: {
+        label: "版本",
+        placeholder: "請選擇已下載的 frpp 版本",
+        empty: "尚無已下載的 frpp 版本",
+        autoHint: "frpp 版本固定為面板對應版本（v0.1.37）"
+      },
+      customPath: {
+        label: "檔案路徑",
+        placeholder: "frpp 可執行檔路徑"
+      }
+    },
     create: {
       title: "新增實例",
       name: "實例名稱",
@@ -372,6 +416,8 @@ export default {
         "此實例的設定及其所有代理都將被移除。若正在執行，會先停止。",
       cloudflaredDescription:
         "此實例的本機設定將被移除。若正在執行，會先停止。Cloudflare 儀表板中的通道與路由不受影響。",
+      frpPanelDescription:
+        "刪除後，該實例的面板憑證與本機設定將被移除。若實例正在執行，會先停止連線。frp-panel 面板中的用戶端不受影響。",
       irreversible: "此操作無法復原，請在刪除前確認。",
       confirm: "刪除",
       cancel: "取消"

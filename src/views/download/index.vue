@@ -20,9 +20,13 @@ defineComponent({
 const { t } = useI18n();
 
 const route = useRoute();
-/** 当前浏览的工具；cloudflared 实例配置中的“去下载”会带上 ?provider=cloudflared */
+/** 当前浏览的工具；实例配置中的“去下载”会带上 ?provider=cloudflared 或 ?provider=frp-panel */
 const provider = ref<TunnelProvider>(
-  route.query.provider === "cloudflared" ? "cloudflared" : "frpc"
+  route.query.provider === "cloudflared"
+    ? "cloudflared"
+    : route.query.provider === "frp-panel"
+      ? "frp-panel"
+      : "frpc"
 );
 const providerOptions = [
   {
@@ -34,6 +38,11 @@ const providerOptions = [
     value: "cloudflared" as const,
     logo: cloudflareLogo,
     label: "tunnel.provider.cloudflared"
+  },
+  {
+    value: "frp-panel" as const,
+    logo: frpLogo,
+    label: "tunnel.provider.frp-panel"
   }
 ];
 const versions = ref<Array<FrpcVersion>>([]);
@@ -336,7 +345,9 @@ onUnmounted(() => {
               :label="
                 provider === 'cloudflared'
                   ? t('tunnel.cloudflared.version.label')
-                  : t('config.form.frpcVerson.label')
+                  : provider === 'frp-panel'
+                    ? t('tunnel.frpPanel.version.label')
+                    : t('config.form.frpcVerson.label')
               "
               min-width="180"
               prop="name"
@@ -484,6 +495,10 @@ onUnmounted(() => {
 
   &.is-cloudflared {
     background: rgba(244, 129, 31, 0.16);
+  }
+
+  &.is-frp-panel {
+    background: rgba(86, 108, 225, 0.16);
   }
 }
 

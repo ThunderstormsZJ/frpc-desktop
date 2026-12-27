@@ -677,12 +677,18 @@ pub struct TunnelSummary {
     #[serde(flatten)]
     pub tunnel: Tunnel,
     /// Whether the required provider settings are filled in (frpc server
-    /// address, cloudflared token).
+    /// address, cloudflared token, frp-panel client credentials).
     pub configured: bool,
     pub server_addr: String,
     pub server_port: i64,
     pub proxy_total: usize,
     pub proxy_enabled: usize,
+    /// frp-panel only: the panel client id and RPC URL (the secret is never
+    /// exposed in the list). Empty for frpc/cloudflared tunnels.
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub rpc_url: String,
 }
 
 /// cloudflared settings of a tunnel (`t_frpcd_cloudflared_tunnels`).
@@ -721,6 +727,41 @@ impl CloudflaredSettings {
             protocol: default_cloudflared_protocol(),
             edge_ip_version: default_cloudflared_edge_ip_version(),
             log_level: default_log_level(),
+        }
+    }
+}
+
+/// frp-panel client settings of a tunnel (`t_frpcd_frpp_tunnels`). The
+/// dedicated frpp client registers with the panel master and runs frpc
+/// in-process, so only the panel credentials and RPC endpoint are stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrpPanelSettings {
+    pub tunnel_id: String,
+    #[serde(default)]
+    pub frpp_version: Option<i64>,
+    #[serde(default)]
+    pub custom_frpp_path: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default)]
+    pub rpc_url: String,
+    #[serde(default)]
+    pub api_url: String,
+}
+
+impl FrpPanelSettings {
+    pub fn new(tunnel_id: &str) -> Self {
+        Self {
+            tunnel_id: tunnel_id.to_string(),
+            frpp_version: None,
+            custom_frpp_path: String::new(),
+            client_id: String::new(),
+            client_secret: String::new(),
+            rpc_url: String::new(),
+            api_url: String::new(),
         }
     }
 }
