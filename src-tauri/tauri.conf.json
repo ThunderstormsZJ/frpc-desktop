@@ -41,9 +41,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI3MzFCN0ExOEYwRTRFNzkKUldSNVRnNlBvYmN4SjkyUWo1K080UXg1eS9TSmhCUm5lclQ4UWVjVEFVMG5RTjFkUS91b3NKMnEK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRGNTYyM0U2MTY2RkNEQ0IKUldUTHpXOFc1aU5XVDNSbXBwVElkajJTZ0MyYVBIN2R5WGc0UlJoR1VnQUt1UFFFbDhzMDNPSnAK",
       "endpoints": [
-        "https://github.com/luckjiawei/frpc-desktop/releases/latest/download/latest.json"
+        "https://github.com/ThunderstormsZJ/frpc-desktop/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

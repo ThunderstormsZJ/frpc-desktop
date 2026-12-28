@@ -134,21 +134,37 @@ jobs:
         run: npm ci --verbose
         timeout-minutes: 15
 
-      - name: Verify updater signing key
+      - name: Configure updater signing
+        id: updater
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not configured; updater artifacts cannot be signed."
-            exit 1
+          if [ -n "$TAURI_KEY" ]; then
+            echo "updater_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "updater_args=" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<__TAURI_KEY__"
+              printf '%s\n' "$TAURI_KEY"
+              echo "__TAURI_KEY__"
+            } >> "$GITHUB_ENV"
+            if [ -n "$TAURI_KEY_PASSWORD" ]; then
+              {
+                echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<__TAURI_KEY_PASSWORD__"
+                printf '%s\n' "$TAURI_KEY_PASSWORD"
+                echo "__TAURI_KEY_PASSWORD__"
+              } >> "$GITHUB_ENV"
+            fi
+          else
+            echo "updater_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "updater_args=--config tauri.unsigned.conf.json" >> "$GITHUB_OUTPUT"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not configured; building without updater artifacts."
+            printf '{"bundle":{"createUpdaterArtifacts":false}}\n' > tauri.unsigned.conf.json
           fi
 
       - name: Build Tauri
-        run: npm run tauri:build -- ${{ matrix.args }}
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri:build -- ${{ matrix.args }} ${{ steps.updater.outputs.updater_args }}
 
       - name: Package Windows portable
         if: matrix.os == 'windows-2022'
@@ -243,14 +259,33 @@ jobs:
         run: npm ci --verbose
         timeout-minutes: 15
 
-      - name: Verify updater signing key
+      - name: Configure updater signing
+        id: updater
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not configured; refusing to publish unsigned updates."
-            exit 1
+          if [ -n "$TAURI_KEY" ]; then
+            echo "updater_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "updater_args=" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<__TAURI_KEY__"
+              printf '%s\n' "$TAURI_KEY"
+              echo "__TAURI_KEY__"
+            } >> "$GITHUB_ENV"
+            if [ -n "$TAURI_KEY_PASSWORD" ]; then
+              {
+                echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<__TAURI_KEY_PASSWORD__"
+                printf '%s\n' "$TAURI_KEY_PASSWORD"
+                echo "__TAURI_KEY_PASSWORD__"
+              } >> "$GITHUB_ENV"
+            fi
+          else
+            echo "updater_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "updater_args=--config tauri.unsigned.conf.json" >> "$GITHUB_OUTPUT"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not configured; building without updater artifacts."
+            printf '{"bundle":{"createUpdaterArtifacts":false}}\n' > tauri.unsigned.conf.json
           fi
 
       - name: Verify tag matches app version
@@ -270,18 +305,16 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ github.ref_name }}
           # 先保持草稿：所有平台的包与 portable ZIP 上传成功后，才由 publish 任务公开
           releaseDraft: true
           prerelease: false
-          uploadUpdaterJson: true
-          uploadUpdaterSignatures: true
+          uploadUpdaterJson: ${{ steps.updater.outputs.updater_enabled == 'true' }}
+          uploadUpdaterSignatures: ${{ steps.updater.outputs.updater_enabled == 'true' }}
           updaterJsonPreferNsis: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.updater_args }}
 
       - name: Package Windows portable
         if: matrix.os == 'windows-2022'

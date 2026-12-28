@@ -112,14 +112,14 @@ impl TunnelProvider for FrpPanelProvider {
             let _ = fs::create_dir_all(dir);
         }
 
-        // frpp's master connection is plaintext gRPC on this NAS, so disable
-        // TLS (the ws/wss schemes ignore this flag anyway).
+        // Keep frpp's default TLS RPC behaviour (`TLSRpc=true`): the `grpc://`
+        // scheme still negotiates TLS, so forcing `CLIENT_TLS_RPC=false` makes
+        // the master drop the plaintext connection with `reading server preface: EOF`.
         let envs = vec![
             ("CLIENT_ID".to_string(), settings.client_id),
             ("CLIENT_SECRET".to_string(), settings.client_secret),
             ("CLIENT_RPC_URL".to_string(), settings.rpc_url),
             ("CLIENT_API_URL".to_string(), settings.api_url),
-            ("CLIENT_TLS_RPC".to_string(), "false".to_string()),
         ];
 
         Ok(LaunchSpec {
