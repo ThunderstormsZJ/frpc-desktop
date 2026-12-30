@@ -3,6 +3,7 @@
 //! its output via a [`LogClassifier`]; this module owns spawning, log capture,
 //! exit tracking, status events and process-tree termination.
 
+use crate::host::Host;
 use crate::models::{ApiResponse, TunnelStatus};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -11,7 +12,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
@@ -131,9 +131,9 @@ impl RuntimeManager {
         instances.iter().map(|(id, s)| s.to_status(id)).collect()
     }
 
-    pub async fn start<R: tauri::Runtime>(
+    pub async fn start(
         &self,
-        app: AppHandle<R>,
+        host: Host,
         tunnel_id: &str,
         provider: &str,
         spec: LaunchSpec,
@@ -186,14 +186,14 @@ impl RuntimeManager {
         instances.insert(tunnel_id.to_string(), state);
         drop(instances);
 
-        let _ = app.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status.clone()));
+        let _ = host.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status.clone()));
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
         if let Some(stdout) = stdout {
             self.spawn_log_pump(
-                app.clone(),
+                host.clone(),
                 tunnel_id,
                 generation,
                 spec.log_path.clone(),
@@ -203,7 +203,7 @@ impl RuntimeManager {
         }
         if let Some(stderr) = stderr {
             self.spawn_log_pump(
-                app.clone(),
+                host.clone(),
                 tunnel_id,
                 generation,
                 spec.log_path.clone(),
@@ -214,7 +214,7 @@ impl RuntimeManager {
 
         let instances = self.instances.clone();
         let id = tunnel_id.to_string();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let exit = child.wait().await;
             log::info!("tunnel {} process exited: {:?}", id, exit);
             #[cfg(target_os = "windows")]
@@ -248,7 +248,7 @@ impl RuntimeManager {
                 }
                 state.to_status(&id)
             };
-            let _ = app.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
+            let _ = host.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
             #[cfg(target_os = "windows")]
             if let Some(request) = stopping {
                 request.complete();
@@ -258,9 +258,9 @@ impl RuntimeManager {
         Ok(status)
     }
 
-    fn spawn_log_pump<R, T: tauri::Runtime>(
+    fn spawn_log_pump<R>(
         &self,
-        app: AppHandle<T>,
+        host: Host,
         tunnel_id: &str,
         generation: u64,
         log_path: PathBuf,
@@ -271,7 +271,7 @@ impl RuntimeManager {
     {
         let runtime = self.clone();
         let id = tunnel_id.to_string();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             while let Ok(Some(line)) = lines.next_line().await {
                 if !runtime
                     .write_log_line(&id, generation, &log_path, &line)
@@ -300,13 +300,13 @@ impl RuntimeManager {
                     }
                     state.to_status(&id)
                 };
-                let _ = app.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
+                let _ = host.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
             }
         });
     }
 
     #[cfg(not(target_os = "windows"))]
-    pub async fn stop(&self, app: &AppHandle, tunnel_id: &str) -> std::io::Result<()> {
+    pub async fn stop(&self, host: &Host, tunnel_id: &str) -> std::io::Result<()> {
         let (pid, status) = {
             let mut instances = self.instances.lock().await;
             let Some(state) = instances.get_mut(tunnel_id) else {
@@ -320,14 +320,14 @@ impl RuntimeManager {
             log::info!("tunnel {} stopping, pid {}", tunnel_id, pid);
             let _ = tokio::task::spawn_blocking(move || Self::kill_process_tree(pid)).await;
         }
-        let _ = app.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
+        let _ = host.emit(TUNNEL_STATUS_CHANNEL, ApiResponse::success(status));
         Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
-    pub async fn stop_all(&self, app: &AppHandle) -> std::io::Result<()> {
+    pub async fn stop_all(&self, host: &Host) -> std::io::Result<()> {
         for id in self.running_ids().await {
-            self.stop(app, &id).await?;
+            self.stop(host, &id).await?;
         }
         Ok(())
     }

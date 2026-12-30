@@ -2,6 +2,7 @@
 import IconifyIconOffline from "@/components/IconifyIcon/src/iconifyIconOffline";
 import { useTunnelStore } from "@/store/tunnel";
 import { onListener, request } from "@/utils/ipcUtils";
+import { isTauriEnv } from "@/utils/eventUtils";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useClipboard } from "@vueuse/core";
 import { ElMessage } from "element-plus";
@@ -171,6 +172,10 @@ const startExport = async () => {
 
 const openFolder = async () => {
   if (!result.value) {
+    return;
+  }
+  if (!isTauriEnv()) {
+    ElMessage.error(t("system.diagnostics.result.openFailed"));
     return;
   }
   try {

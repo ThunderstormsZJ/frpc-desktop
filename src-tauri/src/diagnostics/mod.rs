@@ -7,7 +7,7 @@ use crate::models::ApiResponse;
 use crate::process::RuntimeManager;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 
 pub const PROGRESS_CHANNEL: &str = "diagnosticsProgress";
 
@@ -102,8 +102,8 @@ pub struct DiagnosticsPaths {
     pub downloads_dir: PathBuf,
 }
 
-fn emit_progress(app: &AppHandle, stage: &str, percent: u8) {
-    let _ = app.emit(
+fn emit_progress(host: &Host, stage: &str, percent: u8) {
+    let _ = host.emit(
         PROGRESS_CHANNEL,
         ApiResponse::success(DiagnosticsProgress {
             stage: stage.to_string(),
@@ -113,18 +113,18 @@ fn emit_progress(app: &AppHandle, stage: &str, percent: u8) {
 }
 
 pub async fn run_export(
-    app: AppHandle,
+    host: Host,
     db: &DbManager,
     runtime: &RuntimeManager,
     paths: DiagnosticsPaths,
     request: ExportRequest,
 ) -> Result<ExportResult, String> {
     request.validate()?;
-    emit_progress(&app, "collecting", 10);
+    emit_progress(&host, "collecting", 10);
     let collected = collect::collect(db, runtime, &paths, &request).await?;
-    emit_progress(&app, "packaging", 65);
+    emit_progress(&host, "packaging", 65);
     let result = package::create_zip(collected, &request, &paths)?;
-    emit_progress(&app, "finalizing", 95);
+    emit_progress(&host, "finalizing", 95);
     Ok(result)
 }
 

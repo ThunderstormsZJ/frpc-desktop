@@ -3,6 +3,7 @@ import gitcodeIcon from "@/assets/GitCode.svg";
 import Breadcrumb from "@/layout/compoenets/Breadcrumb.vue";
 import { useFrpcDesktopStore } from "@/store/frpcDesktop";
 import { send } from "@/utils/ipcUtils";
+import { publicUrl } from "@/utils/eventUtils";
 import { Icon } from "@iconify/vue";
 import { computed, defineComponent } from "vue";
 import { useI18n } from "vue-i18n";
@@ -89,7 +90,7 @@ defineComponent({
         class="flex overflow-y-auto flex-col justify-center items-center p-4 w-full h-full app-panel"
       >
         <img
-          src="/logo/pack/1024x1024.png"
+          :src="publicUrl('/logo/pack/1024x1024.png')"
           class="w-[95px] h-[95px] mt-[-50px] animate__animated animate__flip"
           alt="Logo"
         />

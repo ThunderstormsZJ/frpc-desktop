@@ -14,6 +14,7 @@
 //! discard chunks that predate the snapshot it just applied. Tail chunks also
 //! carry `reset` when the file was truncated (the tunnel restarted).
 
+use crate::host::Host;
 use crate::models::ApiResponse;
 use crate::system::SystemService;
 use serde_json::json;
@@ -23,7 +24,6 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Runtime};
 
 pub const TUNNEL_LOG_CHANNEL: &str = "tunnel:log";
 pub const APP_LOG_CHANNEL: &str = "app:log";
@@ -47,11 +47,32 @@ pub fn stream() -> &'static Arc<LogStream> {
     STREAM.get_or_init(|| Arc::new(LogStream::default()))
 }
 
-/// Installs the app handle used to emit streamed chunks. Lines written before
-/// this call are only persisted, which is fine because nothing can be watching
+/// Spawns a background task on the current Tokio runtime, falling back to a
+/// dedicated thread runtime when called before one exists (for example from a
+/// synchronous logger call during startup).
+fn spawn_async<F>(future: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(future);
+    } else {
+        std::thread::spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(future);
+            }
+        });
+    }
+}
+
+/// Installs the host used to emit streamed chunks. Lines written before this
+/// call are only persisted, which is fine because nothing can be watching
 /// yet.
-pub fn attach<R: Runtime>(app: AppHandle<R>) {
-    stream().attach(app);
+pub fn attach(host: Host) {
+    stream().attach_host(host);
 }
 
 /// Type-erased emitter so the stream works with any Tauri runtime (the real
@@ -80,11 +101,11 @@ pub struct LogStream {
 }
 
 impl LogStream {
-    /// Installs the app handle used to emit chunks. Separate from the global
+    /// Installs the host used to emit chunks. Separate from the global
     /// [`attach`] so tests can use an isolated instance.
-    pub fn attach<R: Runtime>(&self, app: AppHandle<R>) {
+    pub fn attach_host(&self, host: Host) {
         let emit: EmitFn = Arc::new(move |event, data| {
-            let _ = app.emit(event, ApiResponse::success(data));
+            host.emit(event, ApiResponse::success(data));
         });
         self.lock().emit = Some(emit);
     }
@@ -175,7 +196,7 @@ impl LogStream {
             inner.flush_scheduled = true;
         }
         let stream = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
+        spawn_async(async move {
             tokio::time::sleep(FLUSH_INTERVAL).await;
             stream.flush();
         });
@@ -219,7 +240,7 @@ impl LogStream {
 
     fn spawn_tail(self: &Arc<Self>, tunnel_id: String, epoch: u64, path: PathBuf, offset: u64) {
         let stream = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
+        spawn_async(async move {
             let mut offset = offset;
             let mut pending = Vec::new();
             loop {
@@ -414,29 +435,36 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    #[test]
-    fn tail_emits_appended_lines_to_the_renderer() {
-        use tauri::Listener;
-
-        let app = tauri::test::mock_app();
+    #[tokio::test]
+    async fn tail_emits_appended_lines_to_the_renderer() {
         let path = temp_log("tail-emit");
         let _ = fs::remove_file(&path);
         append(&path, "old\n");
 
         let stream = Arc::new(LogStream::default());
-        stream.attach(app.handle().clone());
-        let (tx, rx) = std::sync::mpsc::channel();
-        let listener = app.listen(TUNNEL_LOG_CHANNEL, move |event| {
-            let _ = tx.send(event.payload().to_string());
-        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        stream.attach_host(crate::host::Host::with_emitter(std::sync::Arc::new(
+            move |event, payload| {
+                let _ = tx.send((event.to_string(), payload.to_string()));
+            },
+        )));
 
         let snapshot = stream.watch_tunnel("t1", &path);
         assert_eq!(snapshot.content, "old");
 
         append(&path, "new\n");
-        let payload = rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("expected a streamed chunk");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let (event, payload) = loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let (event, payload) = tokio::time::timeout(remaining, rx.recv())
+                .await
+                .expect("expected a streamed chunk")
+                .expect("stream closed");
+            if event == TUNNEL_LOG_CHANNEL && payload.contains("new") {
+                break (event, payload);
+            }
+        };
+        assert_eq!(event, TUNNEL_LOG_CHANNEL);
         assert!(
             payload.contains(r#""new""#),
             "unexpected payload: {payload}"
@@ -444,12 +472,11 @@ mod tests {
         assert!(payload.contains(r#""reset":false"#));
 
         stream.unwatch_tunnel("t1");
-        app.unlisten(listener);
         let _ = fs::remove_file(&path);
     }
 
-    #[test]
-    fn app_writes_are_only_queued_while_watched() {
+    #[tokio::test]
+    async fn app_writes_are_only_queued_while_watched() {
         let path = temp_log("app");
         let _ = fs::remove_file(&path);
         let stream = Arc::new(LogStream::default());

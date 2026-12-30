@@ -24,7 +24,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 use tokio::{
     sync::{mpsc, watch, Mutex},
     task::JoinSet,
@@ -151,7 +151,7 @@ impl DiscoveryManager {
     /// only for an address that belongs to the selected scope.
     pub async fn start_deep(
         self: &Arc<Self>,
-        app: AppHandle,
+        host: Host,
         request_id: &str,
         scope_id_value: &str,
         version: &str,
@@ -205,9 +205,9 @@ impl DiscoveryManager {
             touch(&mut snapshot);
             snapshot.clone()
         };
-        self.emit(&app, &snapshot);
+        self.emit(&host, &snapshot);
         let manager = Arc::downgrade(self);
-        let worker_app = app.clone();
+        let worker_app = host.clone();
         tokio::spawn(async move {
             run_deep(manager, worker_app, task, scope, target, id, cancel_rx).await;
         });
@@ -296,7 +296,7 @@ impl DiscoveryManager {
     }
     pub async fn activate(
         self: &Arc<Self>,
-        app: AppHandle,
+        host: Host,
         scan_id: &str,
     ) -> Result<DiscoverySnapshot, &'static str> {
         let task = self.find(scan_id).await?;
@@ -322,12 +322,12 @@ impl DiscoveryManager {
             snapshot.status = "networkChanged".into();
             snapshot.phase = "finished".into();
             touch(&mut snapshot);
-            self.emit(&app, &snapshot);
+            self.emit(&host, &snapshot);
             return Err("networkChanged");
         }
         let weak = Arc::downgrade(self);
         let worker_task = task.clone();
-        let worker_app = app.clone();
+        let worker_app = host.clone();
         *task.worker.lock().await = Some(tokio::spawn(async move {
             run_scan(weak, worker_app, worker_task).await;
         }));
@@ -371,7 +371,7 @@ impl DiscoveryManager {
     }
     pub async fn stop(
         self: &Arc<Self>,
-        app: AppHandle,
+        host: Host,
         scan_id: &str,
     ) -> Result<DiscoverySnapshot, &'static str> {
         self.stop_deep_all().await;
@@ -385,7 +385,7 @@ impl DiscoveryManager {
             snapshot.status = "stopped".into();
             snapshot.phase = "finished".into();
             touch(&mut snapshot);
-            self.emit(&app, &snapshot);
+            self.emit(&host, &snapshot);
             return Ok(snapshot.clone());
         }
         if matches!(
@@ -414,8 +414,8 @@ impl DiscoveryManager {
             Err("notFound")
         }
     }
-    fn emit(&self, app: &AppHandle, snapshot: &DiscoverySnapshot) {
-        let _ = app.emit("discovery:updated", ApiResponse::success(snapshot.clone()));
+    fn emit(&self, host: &Host, snapshot: &DiscoverySnapshot) {
+        let _ = host.emit("discovery:updated", ApiResponse::success(snapshot.clone()));
     }
     pub async fn shutdown(&self) {
         self.stop_deep_all().await;
@@ -480,7 +480,7 @@ async fn monitor_network(task: Arc<ScanTask>) {
         tokio::select! {_=tokio::time::sleep(Duration::from_millis(500))=>{if interfaces::fingerprint(&interfaces::enumerate())!=expected{task.terminal.store(STOP_NETWORK_CHANGED,Ordering::SeqCst);task.cancel.send_replace(true);task.source_cancel.send_replace(true);break;}},_=cancel.changed()=>break}
     }
 }
-async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, task: Arc<ScanTask>) {
+async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, host: Host, task: Arc<ScanTask>) {
     let mut options = probe::Options::from_env();
     options.tier = task.tier;
     options.budget = if task.scope.extra_networks.is_empty() {
@@ -498,7 +498,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
         snapshot.phase = "collecting".into();
         touch(&mut snapshot);
         if let Some(manager) = manager.upgrade() {
-            manager.emit(&app, &snapshot);
+            manager.emit(&host, &snapshot);
         }
     }
     let mut workers = JoinSet::new();
@@ -535,7 +535,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
          _=cancel.changed()=>break,
          result=workers.join_next(),if !workers.is_empty()=>if let Some(Ok(report))=result{completed+=1;set_source(&task,&report).await;},
          observation=rx.recv(),if receiving=>match observation{
-          Some(item)=>{let mut snapshot=task.snapshot.lock().await;merge::observe(&mut snapshot,&task.scope,item);touch(&mut snapshot);if last_emit.elapsed()>=EVENT_PERIOD{if let Some(manager)=manager.upgrade(){merge::bound(&mut snapshot);manager.emit(&app,&snapshot);}last_emit=tokio::time::Instant::now();}},
+          Some(item)=>{let mut snapshot=task.snapshot.lock().await;merge::observe(&mut snapshot,&task.scope,item);touch(&mut snapshot);if last_emit.elapsed()>=EVENT_PERIOD{if let Some(manager)=manager.upgrade(){merge::bound(&mut snapshot);manager.emit(&host,&snapshot);}last_emit=tokio::time::Instant::now();}},
           None=>receiving=false,
          },
         }
@@ -569,7 +569,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
             snapshot.phase = "probing".into();
             touch(&mut snapshot);
             if let Some(manager) = manager.upgrade() {
-                manager.emit(&app, &snapshot);
+                manager.emit(&host, &snapshot);
             }
         }
         let future = probe::run(
@@ -592,7 +592,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
                     let mut snapshot = task.snapshot.lock().await;
                     touch(&mut snapshot);
                     if let Some(manager) = manager.upgrade() {
-                        manager.emit(&app, &snapshot);
+                        manager.emit(&host, &snapshot);
                     }
                 }
             }
@@ -637,7 +637,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
     touch(&mut snapshot);
     merge::bound(&mut snapshot);
     if let Some(manager) = manager.upgrade() {
-        manager.emit(&app, &snapshot);
+        manager.emit(&host, &snapshot);
     }
 }
 
@@ -646,7 +646,7 @@ async fn run_scan(manager: std::sync::Weak<DiscoveryManager>, app: AppHandle, ta
 /// frontend can merge them without clearing the table.
 async fn run_deep(
     manager: std::sync::Weak<DiscoveryManager>,
-    app: AppHandle,
+    host: Host,
     task: Arc<ScanTask>,
     scope: Scope,
     target: IpAddr,
@@ -673,7 +673,7 @@ async fn run_deep(
                 let mut snapshot = task.snapshot.lock().await;
                 touch(&mut snapshot);
                 if let Some(manager) = manager.upgrade() {
-                    manager.emit(&app, &snapshot);
+                    manager.emit(&host, &snapshot);
                 }
             }
         }
@@ -693,7 +693,7 @@ async fn run_deep(
     let result = snapshot.clone();
     drop(snapshot);
     if let Some(manager) = manager.upgrade() {
-        manager.emit(&app, &result);
+        manager.emit(&host, &result);
         let mut deep = manager.deep.lock().await;
         if deep.get(&target).is_some_and(|handle| handle.id == id) {
             deep.remove(&target);

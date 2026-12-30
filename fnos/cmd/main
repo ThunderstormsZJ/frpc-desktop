@@ -1,0 +1,112 @@
+#!/bin/bash
+set -u
+
+LOG_FILE="${TRIM_PKGVAR}/app.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+APP_DIR="${TRIM_APPDEST}/server"
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+DATA_DIR="${TRIM_PKGVAR}/data"
+GATEWAY_PREFIX="/app/frpc-desktop"
+BIN="${APP_DIR}/fnos-server"
+
+log_msg() {
+  echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+check_process() {
+  [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null
+}
+
+running_pid() {
+  if [ -f "$PID_FILE" ]; then
+    local pid
+    pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
+    if check_process "$pid"; then
+      echo "$pid"
+      return 0
+    fi
+    rm -f "$PID_FILE"
+  fi
+  return 1
+}
+
+status_app() {
+  local pid
+  pid="$(running_pid)" || return 1
+  [ -S "$SOCKET_PATH" ] || return 1
+  return 0
+}
+
+start_app() {
+  if running_pid >/dev/null; then
+    return 0
+  fi
+  mkdir -p "${TRIM_PKGVAR}" "${DATA_DIR}"
+  if [ ! -x "$BIN" ]; then
+    log_msg "Server binary not executable: ${BIN}"
+    return 1
+  fi
+  log_msg "Starting Frpc-Desktop..."
+  cd "$APP_DIR" || return 1
+  rm -f "$SOCKET_PATH"
+  FRPC_DATA_DIR="$DATA_DIR" \
+    FRPC_UI_DIR="${APP_DIR}/ui" \
+    GATEWAY_PREFIX="$GATEWAY_PREFIX" \
+    SOCKET_PATH="$SOCKET_PATH" \
+    nohup "$BIN" >> "$LOG_FILE" 2>&1 &
+  local pid=$!
+  echo "$pid" > "$PID_FILE"
+
+  local count=0
+  while [ ! -S "$SOCKET_PATH" ] && check_process "$pid" && [ "$count" -lt 75 ]; do
+    sleep 0.2
+    count=$((count + 1))
+  done
+
+  if [ -S "$SOCKET_PATH" ] && check_process "$pid"; then
+    return 0
+  fi
+  log_msg "Failed to start Frpc-Desktop"
+  kill -TERM "$pid" 2>/dev/null || true
+  rm -f "$PID_FILE" "$SOCKET_PATH"
+  return 1
+}
+
+stop_app() {
+  log_msg "Stopping Frpc-Desktop..."
+  local pid
+  pid="$(running_pid)" || {
+    rm -f "$PID_FILE" "$SOCKET_PATH"
+    return 0
+  }
+  kill -TERM "$pid" 2>/dev/null || true
+  local count=0
+  while check_process "$pid" && [ "$count" -lt 50 ]; do
+    sleep 0.2
+    count=$((count + 1))
+  done
+  if check_process "$pid"; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE" "$SOCKET_PATH"
+  return 0
+}
+
+case "$1" in
+  start)
+    start_app || exit 1
+    ;;
+  stop)
+    stop_app
+    ;;
+  status)
+    if status_app; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+    exit 1
+    ;;
+esac

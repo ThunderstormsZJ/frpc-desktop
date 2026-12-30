@@ -24,3 +24,7 @@ src-tauri/target
 *.sw?
 
 pnpm-lock.yaml
+# fnOS build output
+dist-fnos
+fnos/app/server
+*.fpk

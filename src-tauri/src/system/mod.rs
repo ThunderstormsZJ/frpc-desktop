@@ -4,12 +4,12 @@ pub mod logger;
 mod usage;
 pub use detector::{DetectFrpcResult, FrpcDetector};
 
+use crate::host::Host;
 use crate::models::ApiResponse;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 use usage::AppUsageSampler;
 
 /// Upper bound on how much of a log file a tail read scans. Log views only
@@ -19,13 +19,13 @@ const MAX_TAIL_BYTES: u64 = 512 * 1024;
 pub struct SystemService;
 
 impl SystemService {
-    pub fn start_usage_poller(app: AppHandle) {
-        tauri::async_runtime::spawn_blocking(move || {
+    pub fn start_usage_poller(host: Host) {
+        std::thread::spawn(move || {
             let mut sampler = AppUsageSampler::new();
             loop {
                 std::thread::sleep(Duration::from_secs(3));
                 let usage = sampler.sample();
-                let _ = app.emit("system:watchSystemUsage", ApiResponse::success(usage));
+                host.emit("system:watchSystemUsage", ApiResponse::success(usage));
             }
         });
     }

@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "frpc-desktop.main": {
+      "title": "Frpc-Desktop",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/frpc-desktop",
+      "gatewaySocket": "app.sock",
+      "url": "/app/frpc-desktop",
+      "allUsers": true
+    }
+  }
+}

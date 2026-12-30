@@ -1,5 +1,6 @@
 import { ipcRouters } from "@/core/IpcRouter";
 import { on, send } from "@/utils/ipcUtils";
+import { isTauriEnv } from "@/utils/eventUtils";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { defineStore } from "pinia";
 
@@ -49,6 +50,9 @@ export const useThemeStore = defineStore("theme", {
     apply() {
       document.documentElement.classList.toggle("dark", this.isDark);
       // 同步原生标题栏；auto 交给系统决定
+      if (!isTauriEnv()) {
+        return;
+      }
       try {
         getCurrentWindow()
           .setTheme(this.mode === "auto" ? null : this.mode)

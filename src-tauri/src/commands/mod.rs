@@ -13,6 +13,7 @@ use crate::db::DbManager;
 use crate::diagnostics::{run_export, DiagnosticsPaths, ExportRequest};
 use crate::discovery::DiscoveryManager;
 use crate::downloader::VersionManager;
+use crate::host::Host;
 use crate::models::{
     ApiResponse, AppLockStatus, CloudflaredSettings, FrpPanelSettings, FrpcProxy,
     FrpcSystemConfiguration, OpenSourceFrpcDesktopServer, TunnelStatus,
@@ -24,7 +25,9 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, State};
+#[cfg(feature = "desktop")]
+use tauri::{Emitter, State};
+#[cfg(feature = "desktop")]
 use tauri_plugin_updater::UpdaterExt;
 
 pub struct AppState {
@@ -112,7 +115,7 @@ impl AppState {
 
     pub async fn launch_tunnel(
         &self,
-        app: &AppHandle,
+        host: &Host,
         tunnel_id: &str,
     ) -> Result<TunnelStatus, (String, String)> {
         if !TunnelRepository::is_valid_id(tunnel_id) {
@@ -140,7 +143,7 @@ impl AppState {
         })?;
         self.runtime
             .start(
-                app.clone(),
+                host.clone(),
                 tunnel_id,
                 &tunnel.provider,
                 spec,
@@ -154,7 +157,7 @@ impl AppState {
     /// reported per tunnel and do not stop the others.
     pub async fn launch_all(
         &self,
-        app: &AppHandle,
+        host: &Host,
         only_auto_start: bool,
     ) -> Vec<Result<TunnelStatus, (String, String, String)>> {
         let tunnels = {
@@ -167,7 +170,7 @@ impl AppState {
                 continue;
             }
             results.push(
-                self.launch_tunnel(app, &tunnel.id)
+                self.launch_tunnel(host, &tunnel.id)
                     .await
                     .map_err(|(code, msg)| (tunnel.id.clone(), code, msg)),
             );
@@ -265,6 +268,7 @@ macro_rules! tunnel_id_or_return {
 /// update: the AppImage on Linux, the NSIS/MSI installers on Windows and the
 /// .app bundle on macOS. Debug builds run from the dev target directory, so
 /// they are never updated in place.
+#[cfg(feature = "desktop")]
 fn updater_supported() -> bool {
     if cfg!(debug_assertions) {
         return false;
@@ -279,19 +283,21 @@ fn updater_supported() -> bool {
     }
 }
 
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn ipc_send(
-    app: AppHandle,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
     args: Option<Value>,
 ) -> Result<ApiResponse<Value>, String> {
-    let result = handle_ipc_send(&app, &state, &path, args).await;
+    let host = Host::desktop(app);
+    let result = handle_ipc_send(&host, &state, &path, args).await;
     Ok(result)
 }
 
-async fn handle_ipc_send(
-    app: &AppHandle,
+pub async fn handle_ipc_send(
+    host: &Host,
     state: &AppState,
     path: &str,
     args: Option<Value>,
@@ -386,7 +392,7 @@ async fn handle_ipc_send(
             match state
                 .discovery
                 .start_deep(
-                    app.clone(),
+                    host.clone(),
                     request_id,
                     scope_id,
                     network_version,
@@ -411,7 +417,7 @@ async fn handle_ipc_send(
                 .and_then(|v| v.get("scanId"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            match state.discovery.activate(app.clone(), scan_id).await {
+            match state.discovery.activate(host.clone(), scan_id).await {
                 Ok(snapshot) => {
                     ApiResponse::success(serde_json::to_value(snapshot).unwrap_or(Value::Null))
                 }
@@ -451,7 +457,7 @@ async fn handle_ipc_send(
                 .and_then(|v| v.get("scanId"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            match state.discovery.stop(app.clone(), scan_id).await {
+            match state.discovery.stop(host.clone(), scan_id).await {
                 Ok(snapshot) => {
                     ApiResponse::success(serde_json::to_value(snapshot).unwrap_or(Value::Null))
                 }
@@ -516,7 +522,7 @@ async fn handle_ipc_send(
             }
         }
         "server/resetAllConfig" => {
-            if let Err(err) = state.runtime.stop_all(app).await {
+            if let Err(err) = state.runtime.stop_all(host).await {
                 return ApiResponse::internal_error(err.to_string());
             }
             let removed: Vec<String> = {
@@ -570,25 +576,27 @@ async fn handle_ipc_send(
                 ConfigGenerator::gen_toml_config(&server, &proxies, &log_path)
             );
 
-            // Async dialog keeps the webview responsive; the sync FileDialog
-            // opens an app-modal loop and freezes the window until it closes.
-            let Some(file) = rfd::AsyncFileDialog::new()
+            #[cfg(feature = "desktop")]
+            let picked = rfd::AsyncFileDialog::new()
                 .set_file_name("frpc.toml")
                 .add_filter("TOML Config", &["toml"])
                 .save_file()
                 .await
-            else {
+                .map(|file| file.path().to_path_buf());
+            #[cfg(not(feature = "desktop"))]
+            let picked: Option<PathBuf> = None;
+            let Some(path) = picked else {
                 return ApiResponse::success(serde_json::json!({
                     "canceled": true,
                     "path": ""
                 }));
             };
-            if let Err(e) = tokio::fs::write(file.path(), &toml_str).await {
+            if let Err(e) = tokio::fs::write(&path, &toml_str).await {
                 return ApiResponse::internal_error(format!("Failed to write file: {}", e));
             }
             ApiResponse::success(serde_json::json!({
                 "canceled": false,
-                "path": file.path().to_string_lossy()
+                "path": path.to_string_lossy()
             }))
         }
         "tunnel/importTomlConfig" => {
@@ -597,14 +605,18 @@ async fn handle_ipc_send(
                 Ok(None) => return ApiResponse::internal_error("Missing tunnel name"),
                 Err(response) => return response,
             };
-            let Some(file) = rfd::AsyncFileDialog::new()
+            #[cfg(feature = "desktop")]
+            let picked = rfd::AsyncFileDialog::new()
                 .add_filter("TOML Config", &["toml"])
                 .pick_file()
                 .await
-            else {
+                .map(|file| file.path().to_path_buf());
+            #[cfg(not(feature = "desktop"))]
+            let picked: Option<PathBuf> = None;
+            let Some(path) = picked else {
                 return ApiResponse::success(serde_json::json!({ "canceled": true }));
             };
-            let content = match tokio::fs::read_to_string(file.path()).await {
+            let content = match tokio::fs::read_to_string(&path).await {
                 Ok(content) => content,
                 Err(e) => {
                     // Keep reader diagnostics (including paths) out of the log.
@@ -617,7 +629,7 @@ async fn handle_ipc_send(
                 &mut conn,
                 &name,
                 &content,
-                file.path().parent(),
+                path.parent(),
             ) {
                 Ok(tunnel) => ApiResponse::success(serde_json::json!({
                     "canceled": false,
@@ -757,19 +769,9 @@ async fn handle_ipc_send(
             let lock_enabled = AppConfigRepository::has_app_lock(&conn).unwrap_or(false);
             match AppConfigRepository::save_system_config(&conn, &config) {
                 Ok(()) => {
-                    use tauri_plugin_autostart::ManagerExt;
-                    if config.launch_at_startup {
-                        let _ = app.autolaunch().enable();
-                    } else {
-                        let _ = app.autolaunch().disable();
-                    }
+                    host.set_autostart(config.launch_at_startup);
                     crate::system::logger::set_level(&config.app_log_level);
-                    let _ = crate::refresh_tray_menu(
-                        app,
-                        &config.language,
-                        lock_enabled,
-                        state.is_locked(),
-                    );
+                    host.refresh_tray(&config.language, lock_enabled, state.is_locked());
                     ApiResponse::success(serde_json::to_value(&config).unwrap_or(Value::Null))
                 }
                 Err(e) => ApiResponse::internal_error(e.to_string()),
@@ -796,7 +798,7 @@ async fn handle_ipc_send(
             let lock_enabled = AppConfigRepository::has_app_lock(&conn).unwrap_or(false);
             match AppConfigRepository::save_language(&conn, &lang) {
                 Ok(()) => {
-                    let _ = crate::refresh_tray_menu(app, &lang, lock_enabled, state.is_locked());
+                    host.refresh_tray(&lang, lock_enabled, state.is_locked());
                     ApiResponse::success_empty()
                 }
                 Err(e) => ApiResponse::internal_error(e.to_string()),
@@ -935,7 +937,7 @@ async fn handle_ipc_send(
         }
         "tunnel/delete" => {
             let tunnel_id = tunnel_id_or_return!(args);
-            if let Err(err) = state.runtime.stop(app, &tunnel_id).await {
+            if let Err(err) = state.runtime.stop(host, &tunnel_id).await {
                 return ApiResponse::internal_error(err.to_string());
             }
             let deleted = {
@@ -1061,7 +1063,7 @@ async fn handle_ipc_send(
         }
         "launch/terminate" => {
             let tunnel_id = tunnel_id_or_return!(args);
-            if let Err(err) = state.runtime.stop(app, &tunnel_id).await {
+            if let Err(err) = state.runtime.stop(host, &tunnel_id).await {
                 return ApiResponse::fail_with_data(
                     "B1000",
                     err.to_string(),
@@ -1072,7 +1074,7 @@ async fn handle_ipc_send(
         }
         "launch/launch" => {
             let tunnel_id = tunnel_id_or_return!(args);
-            match state.launch_tunnel(app, &tunnel_id).await {
+            match state.launch_tunnel(host, &tunnel_id).await {
                 Ok(status) => {
                     ApiResponse::success(serde_json::to_value(status).unwrap_or(Value::Null))
                 }
@@ -1085,7 +1087,7 @@ async fn handle_ipc_send(
         }
         "launch/launchAll" => {
             let failures: Vec<Value> = state
-                .launch_all(app, false)
+                .launch_all(host, false)
                 .await
                 .into_iter()
                 .filter_map(|r| r.err())
@@ -1096,7 +1098,7 @@ async fn handle_ipc_send(
             ApiResponse::success(serde_json::json!({ "failures": failures }))
         }
         "launch/terminateAll" => {
-            if let Err(err) = state.runtime.stop_all(app).await {
+            if let Err(err) = state.runtime.stop_all(host).await {
                 return ApiResponse::internal_error(err.to_string());
             }
             ApiResponse::success_empty()
@@ -1147,7 +1149,7 @@ async fn handle_ipc_send(
                 return ApiResponse::internal_error("Invalid release ID");
             }
 
-            let app_handle = app.clone();
+            let app_handle = host.clone();
             let res = state
                 .version_mgr
                 .download_version(&state.db, &provider, rel_id, mirror, move |percent| {
@@ -1170,7 +1172,7 @@ async fn handle_ipc_send(
                         "githubReleaseId": rel_id,
                         "provider": provider
                     });
-                    let _ = app.emit(
+                    let _ = host.emit(
                         "version/downloadVersion:hook",
                         ApiResponse::success(resp_payload.clone()),
                     );
@@ -1212,11 +1214,18 @@ async fn handle_ipc_send(
             let picked_path = if !path_str.trim().is_empty() {
                 Some(PathBuf::from(path_str))
             } else {
-                rfd::AsyncFileDialog::new()
-                    .add_filter("Frpc Archive", &["tar.gz", "zip", "gz"])
-                    .pick_file()
-                    .await
-                    .map(|file| file.path().to_path_buf())
+                #[cfg(feature = "desktop")]
+                {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("Frpc Archive", &["tar.gz", "zip", "gz"])
+                        .pick_file()
+                        .await
+                        .map(|file| file.path().to_path_buf())
+                }
+                #[cfg(not(feature = "desktop"))]
+                {
+                    None
+                }
             };
 
             match picked_path {
@@ -1307,11 +1316,11 @@ async fn handle_ipc_send(
         }
         "log/openFrpcLogFile" => {
             let tunnel_id = tunnel_id_or_return!(args);
-            let _ = SystemService::open_path(&state.stored_tunnel_paths(&tunnel_id).log_path);
+            host.open_path(&state.stored_tunnel_paths(&tunnel_id).log_path);
             ApiResponse::success_empty()
         }
         "log/openAppLogFile" => {
-            let _ = SystemService::open_path(&state.app_log_path);
+            host.open_path(&state.app_log_path);
             ApiResponse::success_empty()
         }
 
@@ -1319,13 +1328,14 @@ async fn handle_ipc_send(
         "system/openUrl" => {
             if let Some(Value::Object(map)) = args {
                 if let Some(url) = map.get("url").and_then(|v| v.as_str()) {
-                    let _ = SystemService::open_url(url);
+                    let _ = host.open_url(url);
                 }
             }
             ApiResponse::success_empty()
         }
         "system/relaunchApp" => {
-            app.restart();
+            host.restart();
+            ApiResponse::success_empty()
         }
         "server/getTheme" => {
             let conn = state.db.conn();
@@ -1400,7 +1410,7 @@ async fn handle_ipc_send(
             let language = AppConfigRepository::get_system_config(&conn)
                 .map(|config| config.language)
                 .unwrap_or_else(|_| "en-US".to_string());
-            let _ = crate::refresh_tray_menu(app, &language, lock_enabled, locked);
+            host.refresh_tray(&language, lock_enabled, locked);
             ApiResponse::success_empty()
         }
         "system/setAppLockPassword" => {
@@ -1443,7 +1453,7 @@ async fn handle_ipc_send(
                     return ApiResponse::internal_error(e.to_string());
                 }
             }
-            let _ = crate::refresh_tray_menu(app, &language, true, state.is_locked());
+            host.refresh_tray(&language, true, state.is_locked());
             ApiResponse::success_empty()
         }
         "system/removeAppLockPassword" => {
@@ -1476,7 +1486,7 @@ async fn handle_ipc_send(
                 }
             }
             state.set_locked(false);
-            let _ = crate::refresh_tray_menu(app, &language, false, false);
+            host.refresh_tray(&language, false, false);
             ApiResponse::success_empty()
         }
         "system/verifyAppLockPassword" => {
@@ -1502,27 +1512,43 @@ async fn handle_ipc_send(
             }
         }
         "system/openAppData" => {
-            let _ = SystemService::open_path(&state.app_data_dir);
+            host.open_path(&state.app_data_dir);
             ApiResponse::success_empty()
         }
         "system/selectLocalFile" => {
+            if !host.supports_native_dialogs() {
+                return ApiResponse::success(serde_json::json!({
+                    "canceled": true,
+                    "path": ""
+                }));
+            }
             // Async dialog keeps the webview responsive while the picker is open.
-            let mut dialog = rfd::AsyncFileDialog::new();
-            if let Some(Value::Object(map)) = args {
-                let name = map.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if let Some(Value::Array(exts)) = map.get("extensions") {
-                    let ext_strs: Vec<&str> = exts.iter().filter_map(|e| e.as_str()).collect();
-                    if !ext_strs.is_empty() {
-                        dialog = dialog.add_filter(name, &ext_strs);
+            #[cfg(feature = "desktop")]
+            {
+                let mut dialog = rfd::AsyncFileDialog::new();
+                if let Some(Value::Object(map)) = args {
+                    let name = map.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if let Some(Value::Array(exts)) = map.get("extensions") {
+                        let ext_strs: Vec<&str> = exts.iter().filter_map(|e| e.as_str()).collect();
+                        if !ext_strs.is_empty() {
+                            dialog = dialog.add_filter(name, &ext_strs);
+                        }
                     }
                 }
+                if let Some(file) = dialog.pick_file().await {
+                    ApiResponse::success(serde_json::json!({
+                        "canceled": false,
+                        "path": file.path().to_string_lossy()
+                    }))
+                } else {
+                    ApiResponse::success(serde_json::json!({
+                        "canceled": true,
+                        "path": ""
+                    }))
+                }
             }
-            if let Some(file) = dialog.pick_file().await {
-                ApiResponse::success(serde_json::json!({
-                    "canceled": false,
-                    "path": file.path().to_string_lossy()
-                }))
-            } else {
+            #[cfg(not(feature = "desktop"))]
+            {
                 ApiResponse::success(serde_json::json!({
                     "canceled": true,
                     "path": ""
@@ -1530,116 +1556,138 @@ async fn handle_ipc_send(
             }
         }
         "system/updater/check" => {
-            if !updater_supported() {
-                return ApiResponse::success(serde_json::json!({
+            #[cfg(feature = "desktop")]
+            {
+                if !updater_supported() {
+                    return ApiResponse::success(serde_json::json!({
+                        "supported": false,
+                        "available": false
+                    }));
+                }
+
+                let app = host.desktop_app();
+                let updater = match app.updater() {
+                    Ok(updater) => updater,
+                    Err(e) => return ApiResponse::internal_error(e.to_string()),
+                };
+
+                match updater.check().await {
+                    Ok(Some(update)) => return ApiResponse::success(serde_json::json!({
+                        "supported": true,
+                        "available": true,
+                        "currentVersion": update.current_version,
+                        "version": update.version,
+                        "body": update.body
+                    })),
+                    Ok(None) => return ApiResponse::success(serde_json::json!({
+                        "supported": true,
+                        "available": false,
+                        "currentVersion": env!("CARGO_PKG_VERSION")
+                    })),
+                    Err(e) => {
+                        log::warn!("Failed to check for updates: {}", e);
+                        return ApiResponse::internal_error(e.to_string());
+                    }
+                }
+            }
+            #[cfg(not(feature = "desktop"))]
+            {
+                ApiResponse::success(serde_json::json!({
                     "supported": false,
                     "available": false
-                }));
-            }
-
-            let updater = match app.updater() {
-                Ok(updater) => updater,
-                Err(e) => return ApiResponse::internal_error(e.to_string()),
-            };
-
-            match updater.check().await {
-                Ok(Some(update)) => ApiResponse::success(serde_json::json!({
-                    "supported": true,
-                    "available": true,
-                    "currentVersion": update.current_version,
-                    "version": update.version,
-                    "body": update.body
-                })),
-                Ok(None) => ApiResponse::success(serde_json::json!({
-                    "supported": true,
-                    "available": false,
-                    "currentVersion": env!("CARGO_PKG_VERSION")
-                })),
-                Err(e) => {
-                    log::warn!("Failed to check for updates: {}", e);
-                    ApiResponse::internal_error(e.to_string())
-                }
+                }))
             }
         }
         "system/updater/install" => {
-            if !updater_supported() {
-                return ApiResponse::fail(
+            #[cfg(feature = "desktop")]
+            {
+                if !updater_supported() {
+                    return ApiResponse::fail(
+                        "B1010",
+                        "This installation does not support in-app updates",
+                    );
+                }
+
+                let app = host.desktop_app().clone();
+                let updater = match app.updater() {
+                    Ok(updater) => updater,
+                    Err(e) => return ApiResponse::internal_error(e.to_string()),
+                };
+
+                let update = match updater.check().await {
+                    Ok(Some(update)) => update,
+                    Ok(None) => {
+                        return ApiResponse::success(serde_json::json!({
+                            "installed": false,
+                            "reason": "upToDate"
+                        }))
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to check for updates before install: {}", e);
+                        return ApiResponse::internal_error(e.to_string());
+                    }
+                };
+
+                let chunk_app = app.clone();
+                let finish_app = app.clone();
+                let bytes = match update
+                    .download(
+                        move |chunk_length, content_length| {
+                            let _ = chunk_app.emit(
+                                "updater:progress",
+                                ApiResponse::success(serde_json::json!({
+                                    "event": "progress",
+                                    "chunkLength": chunk_length,
+                                    "contentLength": content_length
+                                })),
+                            );
+                        },
+                        move || {
+                            let _ = finish_app.emit(
+                                "updater:progress",
+                                ApiResponse::success(serde_json::json!({
+                                    "event": "installing"
+                                })),
+                            );
+                        },
+                    )
+                    .await
+                {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        log::warn!("Failed to download update: {}", e);
+                        return ApiResponse::internal_error(e.to_string());
+                    }
+                };
+
+                // Windows installs replace the app and terminate the process with
+                // std::process::exit, so the regular RunEvent cleanup would not
+                // run. Stop frpc/cloudflared children first for every platform.
+                state.discovery.shutdown().await;
+                if let Err(err) = state.runtime.stop_all(host).await {
+                    return ApiResponse::internal_error(err.to_string());
+                }
+
+                match update.install(bytes) {
+                    Ok(()) => {
+                        let _ = app.emit(
+                            "updater:progress",
+                            ApiResponse::success(serde_json::json!({ "event": "installed" })),
+                        );
+                        ApiResponse::success(serde_json::json!({ "installed": true }))
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to install update: {}", e);
+                        ApiResponse::internal_error(e.to_string())
+                    }
+                }
+            }
+            #[cfg(not(feature = "desktop"))]
+            {
+                ApiResponse::fail(
                     "B1010",
                     "This installation does not support in-app updates",
-                );
-            }
-
-            let updater = match app.updater() {
-                Ok(updater) => updater,
-                Err(e) => return ApiResponse::internal_error(e.to_string()),
-            };
-
-            let update = match updater.check().await {
-                Ok(Some(update)) => update,
-                Ok(None) => {
-                    return ApiResponse::success(serde_json::json!({
-                        "installed": false,
-                        "reason": "upToDate"
-                    }))
-                }
-                Err(e) => {
-                    log::warn!("Failed to check for updates before install: {}", e);
-                    return ApiResponse::internal_error(e.to_string());
-                }
-            };
-
-            let chunk_app = app.clone();
-            let finish_app = app.clone();
-            let bytes = match update
-                .download(
-                    move |chunk_length, content_length| {
-                        let _ = chunk_app.emit(
-                            "updater:progress",
-                            ApiResponse::success(serde_json::json!({
-                                "event": "progress",
-                                "chunkLength": chunk_length,
-                                "contentLength": content_length
-                            })),
-                        );
-                    },
-                    move || {
-                        let _ = finish_app.emit(
-                            "updater:progress",
-                            ApiResponse::success(serde_json::json!({
-                                "event": "installing"
-                            })),
-                        );
-                    },
                 )
-                .await
-            {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    log::warn!("Failed to download update: {}", e);
-                    return ApiResponse::internal_error(e.to_string());
-                }
-            };
-
-            // Windows installs replace the app and terminate the process with
-            // std::process::exit, so the regular RunEvent cleanup would not
-            // run. Stop frpc/cloudflared children first for every platform.
-            state.discovery.shutdown().await;
-            if let Err(err) = state.runtime.stop_all(app).await {
-                return ApiResponse::internal_error(err.to_string());
-            }
-
-            match update.install(bytes) {
-                Ok(()) => {
-                    let _ = app.emit(
-                        "updater:progress",
-                        ApiResponse::success(serde_json::json!({ "event": "installed" })),
-                    );
-                    ApiResponse::success(serde_json::json!({ "installed": true }))
-                }
-                Err(e) => {
-                    log::warn!("Failed to install update: {}", e);
-                    ApiResponse::internal_error(e.to_string())
-                }
             }
         }
         "system/getFrpcDesktopGithubLastRelease" => {
@@ -1683,7 +1731,7 @@ async fn handle_ipc_send(
                     .or_else(dirs::home_dir)
                     .unwrap_or_else(|| PathBuf::from(".")),
             };
-            match run_export(app.clone(), &state.db, &state.runtime, paths, request).await {
+            match run_export(host.clone(), &state.db, &state.runtime, paths, request).await {
                 Ok(result) => {
                     ApiResponse::success(serde_json::to_value(result).unwrap_or(Value::Null))
                 }

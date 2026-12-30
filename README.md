@@ -43,8 +43,11 @@ Get the latest packages from [Releases](https://github.com/luckjiawei/frpc-deskt
 | Windows | `.msi` and `.exe` installers; portable `.zip` (standalone EXE, x64) |
 | macOS | `.dmg` (Apple Silicon and Intel) |
 | Linux | `.AppImage`, `.deb`, `.rpm` |
+| fnOS | `.fpk` native web app package (x86_64; packaged on tag releases) |
 
 Extract the Windows portable zip and run `Frpc-Desktop.exe`. It requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download), which is normally already present on current Windows 10/11 systems.
+
+The fnOS package embeds a native web server; install `Frpc-Desktop_<version>_fnos_x86.fpk` on fnOS and open the app from the fnOS web desktop. Data is stored in the app's fnOS package variable directory.
 
 > 2.0 is a full rebuild on Tauri 2 — installers are much smaller than the 1.x Electron builds.
 
@@ -109,6 +112,14 @@ npm run tauri:build  # build installers for the current platform
 ```
 
 Release builds also create signed updater artifacts. Set `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has one) before `tauri:build`; development mode does not need it.
+
+To build the fnOS `.fpk` package (requires `fnpack`):
+
+```sh
+npm run build:fnos
+cargo build --release --manifest-path src-tauri/Cargo.toml --no-default-features --features fnos --bin fnos-server
+FNPACK=/path/to/fnpack bash scripts/build-fnos-fpk.sh src-tauri/target/release/fnos-server
+```
 
 ## Common Issues
 

@@ -43,8 +43,11 @@
 | Windows | `.msi` 与 `.exe` 安装包；便携版 `.zip`（独立 EXE，x64） |
 | macOS | `.dmg`（支持 Apple Silicon 与 Intel） |
 | Linux | `.AppImage`、`.deb`、`.rpm` |
+| fnOS | `.fpk` 原生 Web 应用包（x86_64，随 tag 发布自动构建） |
 
 解压 Windows 便携版 zip 后运行 `Frpc-Desktop.exe`。便携版需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)，当前的 Windows 10/11 系统通常已预装。
+
+fnOS 安装包内置原生 Web 服务；在飞牛上安装 `Frpc-Desktop_<version>_fnos_x86.fpk` 后，从飞牛 Web 桌面打开应用即可。应用数据保存在飞牛应用包变量目录中。
 
 > 2.0 基于 Tauri 2 全面重构，安装包体积比 1.x 的 Electron 版本小很多。
 
@@ -110,6 +113,14 @@ npm run tauri:build  # 为当前平台构建安装包
 ```
 
 正式构建还会生成带签名的更新包。执行 `tauri:build` 前需设置 `TAURI_SIGNING_PRIVATE_KEY`（私钥有密码时还需设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）；开发模式不需要。
+
+构建 fnOS `.fpk` 安装包（需要 `fnpack`）：
+
+```sh
+npm run build:fnos
+cargo build --release --manifest-path src-tauri/Cargo.toml --no-default-features --features fnos --bin fnos-server
+FNPACK=/path/to/fnpack bash scripts/build-fnos-fpk.sh src-tauri/target/release/fnos-server
+```
 
 ## 常见问题
 

@@ -1,16 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ElMessage } from "element-plus";
+import { isTauriEnv, listenEvent, webRequest } from "@/utils/eventUtils";
 
 type HookHandler = (args: ApiResponse<any>) => void;
 const hookHandlers = new Map<string, Set<HookHandler>>();
 
 /** Read a response for this invocation without broadcasting it to route hooks. */
-export const request = <T>(router: IpcRouter, params?: any) =>
-  invoke<ApiResponse<T>>("ipc_send", {
+export const request = <T>(router: IpcRouter, params?: any) => {
+  if (!isTauriEnv()) {
+    return webRequest<T>(router.path, params);
+  }
+  return invoke<ApiResponse<T>>("ipc_send", {
     path: router.path,
     args: params
   });
+};
 
 export const send = (router: IpcRouter, params?: any) => {
   const channel = `${router.path}:hook`;
@@ -70,10 +74,10 @@ export const on = (
   }
   hookHandlers.get(channel)!.add(handler);
 
-  let unlistenFn: UnlistenFn | null = null;
+  let unlistenFn: (() => void) | null = null;
   let active = true;
 
-  listen<ApiResponse<any>>(channel, event => {
+  listenEvent<ApiResponse<any>>(channel, event => {
     if (!active) return;
     handler(event.payload);
   }).then(unlisten => {
@@ -104,10 +108,10 @@ export const onListener = (
   listerHandler: (data: any) => void
 ) => {
   const channel = `${listener.channel}`;
-  let unlistenFn: UnlistenFn | null = null;
+  let unlistenFn: (() => void) | null = null;
   let active = true;
 
-  listen<ApiResponse<any>>(channel, event => {
+  listenEvent<ApiResponse<any>>(channel, event => {
     if (!active) return;
     const { bizCode, data } = event.payload;
     if (bizCode === "A1000") {

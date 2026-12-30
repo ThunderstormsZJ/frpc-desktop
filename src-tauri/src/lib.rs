@@ -4,24 +4,36 @@ pub mod db;
 pub mod diagnostics;
 pub mod discovery;
 pub mod downloader;
+pub mod host;
 pub mod log_stream;
 pub mod models;
 pub mod process;
 pub mod providers;
 pub mod system;
 
+#[cfg(feature = "desktop")]
 use commands::{ipc_send, AppState};
+#[cfg(feature = "desktop")]
 use db::DbManager;
+#[cfg(feature = "desktop")]
 use downloader::VersionManager;
+#[cfg(feature = "desktop")]
 use process::RuntimeManager;
+#[cfg(feature = "desktop")]
 use std::fs;
+#[cfg(feature = "desktop")]
 use std::path::PathBuf;
+#[cfg(feature = "desktop")]
 use system::SystemService;
+#[cfg(feature = "desktop")]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(feature = "desktop")]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(feature = "desktop")]
 use tauri::{Emitter, Manager};
 
 /// Tray menu labels follow the language saved in the app config.
+#[cfg(feature = "desktop")]
 fn tray_labels(
     language: &str,
 ) -> (
@@ -43,6 +55,7 @@ fn tray_labels(
 /// Rebuild the tray menu so its labels match `language`. The lock entry is
 /// only present once an app-lock password has been configured. While `locked`,
 /// the tunnel actions stay visible but disabled.
+#[cfg(feature = "desktop")]
 pub fn refresh_tray_menu(
     app: &tauri::AppHandle,
     language: &str,
@@ -66,6 +79,7 @@ pub fn refresh_tray_menu(
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -121,8 +135,9 @@ pub fn run() {
                 locked: std::sync::atomic::AtomicBool::new(false),
             };
 
+            let host = host::Host::desktop(app.handle().clone());
             app.manage(app_state);
-            log_stream::attach(app.handle().clone());
+            log_stream::attach(host.clone());
 
             // The logger starts with the build default; apply the level saved
             // in desktop settings now that the database is available.
@@ -137,7 +152,7 @@ pub fn run() {
             }
 
             // Start background system usage poller
-            SystemService::start_usage_poller(app.handle().clone());
+            SystemService::start_usage_poller(host.clone());
 
             // Build Tray: labels follow the language saved in the app config
             let (language, lock_enabled, lock_on_startup) = {
@@ -195,9 +210,10 @@ pub fn run() {
                             return;
                         }
                         let app_handle = app.clone();
+                        let host = host::Host::desktop(app.clone());
                         tauri::async_runtime::spawn(async move {
                             let state = app_handle.state::<AppState>();
-                            for result in state.launch_all(&app_handle, false).await {
+                            for result in state.launch_all(&host, false).await {
                                 if let Err((id, code, msg)) = result {
                                     log::warn!("Start tunnel {} failed: [{}]: {}", id, code, msg);
                                 }
@@ -209,9 +225,9 @@ pub fn run() {
                             return;
                         }
                         let runtime = app.state::<AppState>().runtime.clone();
-                        let app_handle = app.clone();
+                        let host = host::Host::desktop(app.clone());
                         tauri::async_runtime::spawn(async move {
-                            if let Err(err) = runtime.stop_all(&app_handle).await {
+                            if let Err(err) = runtime.stop_all(&host).await {
                                 log::warn!("Failed to stop all tunnels: {}", err);
                             }
                         });
@@ -232,8 +248,9 @@ pub fn run() {
                     "quit" => {
                         let runtime = app.state::<AppState>().runtime.clone();
                         let app_handle = app.clone();
+                        let host = host::Host::desktop(app.clone());
                         tauri::async_runtime::spawn(async move {
-                            if let Err(err) = runtime.stop_all(&app_handle).await {
+                            if let Err(err) = runtime.stop_all(&host).await {
                                 log::warn!("Failed to stop all tunnels: {}", err);
                             }
                             app_handle.exit(0);
@@ -321,10 +338,11 @@ pub fn run() {
 
                 if system.auto_connect_on_startup {
                     let app_handle = app.handle().clone();
+                    let host = host::Host::desktop(app_handle.clone());
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
                         let state = app_handle.state::<AppState>();
-                        for result in state.launch_all(&app_handle, true).await {
+                        for result in state.launch_all(&host, true).await {
                             if let Err((id, code, msg)) = result {
                                 log::warn!(
                                     "Auto connect tunnel {} on startup failed: [{}]: {}",
@@ -358,9 +376,10 @@ pub fn run() {
                 let runtime = app_handle.state::<AppState>().runtime.clone();
                 let discovery = app_handle.state::<AppState>().discovery.clone();
                 let app = app_handle.clone();
+                let host = host::Host::desktop(app.clone());
                 tauri::async_runtime::block_on(async move {
                     discovery.shutdown().await;
-                    if let Err(err) = runtime.stop_all(&app).await {
+                    if let Err(err) = runtime.stop_all(&host).await {
                         log::warn!("Failed to stop all tunnels: {}", err);
                     }
                 });

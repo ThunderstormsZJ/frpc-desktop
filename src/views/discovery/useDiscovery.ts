@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listenEvent } from "@/utils/eventUtils";
 import { ipcRouters, listeners } from "@/core/IpcRouter";
 import { request } from "@/utils/ipcUtils";
 
@@ -35,7 +35,7 @@ export function useDiscovery(options: { extraNetworks?: () => string[] } = {}) {
   let generation = 0;
   let disposed = false;
   let queue = Promise.resolve();
-  let unlisten: UnlistenFn | undefined;
+  let unlisten: (() => void) | undefined;
   let ready: Promise<void>;
   let timer: ReturnType<typeof setInterval> | undefined;
   let lastUpdate = 0;
@@ -348,7 +348,7 @@ export function useDiscovery(options: { extraNetworks?: () => string[] } = {}) {
   }
 
   onMounted(() => {
-    ready = listen<ApiResponse<DiscoverySnapshot>>(
+    ready = listenEvent<ApiResponse<DiscoverySnapshot>>(
       listeners.discoveryUpdated.channel,
       event => {
         // Commands synchronize their own snapshots. Ignore events while a

@@ -2,12 +2,12 @@
 //! Neither stop path needs to launch a helper during shutdown.
 
 use super::RuntimeManager;
+use crate::host::Host;
 use std::io;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::AppHandle;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout_at, Instant};
@@ -182,12 +182,12 @@ impl Supervisor {
 }
 
 impl RuntimeManager {
-    pub async fn stop(&self, _app: &AppHandle, tunnel_id: &str) -> io::Result<()> {
+    pub async fn stop(&self, _host: &Host, tunnel_id: &str) -> io::Result<()> {
         self.stop_windows(Some(tunnel_id), Instant::now() + STOP_TIMEOUT)
             .await
     }
 
-    pub async fn stop_all(&self, _app: &AppHandle) -> io::Result<()> {
+    pub async fn stop_all(&self, _host: &Host) -> io::Result<()> {
         self.stop_windows(None, Instant::now() + STOP_TIMEOUT).await
     }
 
@@ -330,11 +330,11 @@ mod tests {
             timeout(STOP_TIMEOUT, child.wait()).await.unwrap().unwrap();
         }
         assert!(runtime.is_running("a").await && runtime.is_running("b").await);
-        let app = tauri::test::mock_app();
+        let host = Host::noop();
         // A restart must reuse the existing state rather than spawning again.
         let status = runtime
             .start(
-                app.handle().clone(),
+                host,
                 "a",
                 "frpc",
                 LaunchSpec {
@@ -352,11 +352,11 @@ mod tests {
 
     #[tokio::test]
     async fn successful_stop_waits_for_the_runtime_to_clear_the_job() {
-        let app = tauri::test::mock_app();
+        let host = Host::noop();
         let runtime = RuntimeManager::new();
         runtime
             .start(
-                app.handle().clone(),
+                host,
                 "a",
                 "frpc",
                 LaunchSpec {

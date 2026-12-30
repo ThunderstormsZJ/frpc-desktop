@@ -2,6 +2,7 @@
 import IconifyIconOffline from "@/components/IconifyIcon/src/iconifyIconOffline";
 import { useAppLockStore } from "@/store/appLock";
 import { nextTick, onMounted, ref } from "vue";
+import { publicUrl } from "@/utils/eventUtils";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
@@ -46,7 +47,7 @@ onMounted(focusInput);
       :aria-label="t('appLock.title')"
     >
       <div class="app-lock-logo">
-        <img src="/logo/only/128x128.png" alt="" />
+        <img :src="publicUrl('/logo/only/128x128.png')" alt="" />
         <span class="app-lock-badge" aria-hidden="true">
           <IconifyIconOffline icon="lock-outline" />
         </span>

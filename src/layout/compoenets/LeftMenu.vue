@@ -7,6 +7,7 @@ import { useAppLockStore } from "@/store/appLock";
 import { useSystemUsageStore } from "@/store/systemUsage";
 import { ThemeMode, useThemeStore } from "@/store/theme";
 import { on, send } from "@/utils/ipcUtils";
+import { publicUrl } from "@/utils/eventUtils";
 import confetti from "canvas-confetti/src/confetti.js";
 import "intro.js/introjs.css";
 import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue";
@@ -175,7 +176,7 @@ onUnmounted(() => {
       />
     </button>
     <div class="menu-brand">
-      <img src="/logo/only/128x128.png" alt="" />
+      <img :src="publicUrl('/logo/only/128x128.png')" alt="" />
       <span v-show="!collapsed">Frpc Desktop</span>
     </div>
     <div class="menu-list">
